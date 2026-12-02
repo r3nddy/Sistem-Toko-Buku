@@ -10,7 +10,6 @@ memeriksa identitas/peran, memanggil service, dan menerjemahkan error domain ke
 
 | Path | Isi |
 |------|-----|
-| `api/index.py` | Entrypoint Vercel (dibahas di doc 00) |
 | `app/api/__init__.py` | Docstring paket (7 baris) |
 | `app/api/v1/__init__.py` | Docstring "Endpoint versi 1 (`/api/v1`)" |
 | `app/api/v1/*.py` | **18 modul router** |

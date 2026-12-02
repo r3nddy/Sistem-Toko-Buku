@@ -26,10 +26,12 @@ export default function BookDetailModal({
 }: BookDetailModalProps) {
   const [quantity, setQuantity] = useState(1);
   const { addToCart, setIsCartOpen } = useCart();
-  const { session } = useAuth();
+  const { session, role } = useAuth();
 
   // Perbandingan harga hanya untuk pelanggan login (backend memakai `require_user`),
-  // jadi tombolnya pun hanya muncul saat ada sesi — tidak ada tombol yang berujung 403.
+  // jadi tombolnya pun hanya muncul saat ada sesi pelanggan — tidak ada tombol yang
+  // berujung 403. Admin ditunggu sampai `role` terisi agar tombol tidak sempat muncul.
+  const canComparePrices = !!session && role === "user";
   const [isCompareOpen, setIsCompareOpen] = useState(false);
 
   // Harga & stok dari server. Data katalog (`Product`) tidak membawa stok nyata,
@@ -297,7 +299,7 @@ export default function BookDetailModal({
                   </div>
 
                   {/* Bandingkan harga: hanya untuk pelanggan login, sama seperti backend */}
-                  {session && (
+                  {canComparePrices && (
                     <button
                       type="button"
                       onClick={() => setIsCompareOpen(true)}

@@ -29,7 +29,10 @@ export default function BookDetailPage() {
   const loading = loadedId !== id;
   const [quantity, setQuantity] = useState(1);
   const { addToCart, setIsCartOpen } = useCart();
-  const { session } = useAuth();
+  const { session, role } = useAuth();
+  // Sama seperti `BookDetailModal`: backend memakai `require_user`, jadi admin
+  // tidak perlu melihat tombol yang pasti berujung 403.
+  const canComparePrices = !!session && role === "user";
   const [isCompareOpen, setIsCompareOpen] = useState(false);
 
   // AI Review States
@@ -262,7 +265,7 @@ export default function BookDetailPage() {
               </div>
 
               {/* Bandingkan Harga Marketplace */}
-              {session && (
+              {canComparePrices && (
                 <button
                   type="button"
                   onClick={() => setIsCompareOpen(true)}

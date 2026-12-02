@@ -44,7 +44,7 @@ Readr terdiri dari tiga bagian yang berjalan terpisah:
 | :--- | :--- | :--- | :--- |
 | **Frontend** | Next.js (App Router), React, TypeScript, Tailwind CSS v4 | [`frontend/`](frontend) | Storefront publik + portal admin `/admin` |
 | **Backend** | FastAPI, SQLAlchemy 2 (async), Supabase | [`backend/`](backend) | REST API `/api/v1`, autentikasi, otorisasi peran, logika bisnis |
-| **Scraper** | Python, uv, Playwright (Chromium) | [`scraper-service/`](scraper-service) | Mengambil harga buku di marketplace Indonesia untuk fitur *Bandingkan Harga* |
+| **Scraper** | Python, uv, Playwright (Chromium) | [`crawler-harga-buku/`](crawler-harga-buku) | Mengambil harga buku di marketplace Indonesia untuk fitur *Bandingkan Harga* |
 
 Data disimpan di **Supabase (PostgreSQL)**. Autentikasi memakai **Supabase Auth**;
 frontend mengirim token Bearer ke backend, dan peran (`user` / `admin`) hanya
@@ -67,7 +67,7 @@ flowchart LR
     FE -- "REST /api/v1\nBearer token" --> BE["Backend\nFastAPI (Vercel)"]
     BE -- "SQLAlchemy ORM" --> DB[("Supabase\nPostgreSQL")]
     BE -- "PostgREST + Storage" --> SB
-    BE -- "POST /scrape" --> SC["scraper-service\nPlaywright (Render)"]
+    BE -- "POST /scrape" --> SC["crawler-harga-buku\nPlaywright (Render)"]
     SC -- "harga marketplace" --> MK["Tokopedia, Lazada,\nBlibli, Gramedia, ..."]
 ```
 
@@ -84,7 +84,7 @@ flowchart LR
 | 🎁 **Book Rewards** | Ledger poin (mutasi, aturan reward, penyesuaian admin, rekonsiliasi) | [`backend/docs/packages/09-services-rewards.md`](backend/docs/packages/09-services-rewards.md) |
 | 🤖 **AI Book Advisor** | Rekomendasi buku berbasis chat; penagihan lewat ledger poin | [`backend/BOOK-ADVISOR.md`](backend/BOOK-ADVISOR.md) |
 | 📝 **Ulasan AI** | Ringkasan buku dengan tingkat spoiler (`no_spoiler`, `low`, `medium`, `heavy`) | [`backend/docs/packages/10-services-advisor.md`](backend/docs/packages/10-services-advisor.md) |
-| 🔍 **Bandingkan Harga** | Harga buku di beberapa marketplace via `scraper-service`, disimpan sebagai snapshot | [`backend/docs/packages/08-services-marketplace.md`](backend/docs/packages/08-services-marketplace.md) |
+| 🔍 **Bandingkan Harga** | Harga buku di beberapa marketplace via `crawler-harga-buku`, disimpan sebagai snapshot | [`backend/docs/packages/08-services-marketplace.md`](backend/docs/packages/08-services-marketplace.md) |
 | 🛡️ **Portal Admin** | Dashboard KPI, produk, inventori, pesanan, pelanggan, promo, pembayaran, laporan, rewards, sumber marketplace | [Rute Frontend → Admin](#-portal-admin-admin) |
 
 > **[Catatan]** `backend/COMMUNITY.md` dan `backend/IMPLEMENTASI-4-PILAR-OOP.md`
@@ -105,7 +105,7 @@ flowchart LR
 ```text
 Sistem-Toko_Buku/
 ├── README.md              # Dokumen ini
-├── render.yaml            # Blueprint Render untuk scraper-service
+├── render.yaml            # Blueprint Render untuk crawler-harga-buku
 ├── backend/               # API FastAPI
 │   ├── app/               #   api/ core/ db/ models/ schemas/ services/
 │   ├── migrations/        #   revisi Alembic
@@ -120,7 +120,7 @@ Sistem-Toko_Buku/
 │   ├── lib/               #   api.ts, services/, supabase.ts, apiUrl.ts
 │   ├── config/            #   site.ts (nama toko, tautan, sosial)
 │   └── README.md          #   dokumentasi frontend
-└── scraper-service/       # Playwright scraper harga marketplace
+└── crawler-harga-buku/    # Playwright scraper harga marketplace
 ```
 
 ---
@@ -184,7 +184,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
 Hanya diperlukan bila ingin harga marketplace nyata; tanpa service ini, backend
 tetap berjalan dan menampilkan harga terakhir yang tersimpan. Lihat
-[`scraper-service/README.md`](scraper-service/README.md) dan
+[`crawler-harga-buku/README.md`](crawler-harga-buku/README.md) dan
 [`render.yaml`](render.yaml).
 
 ### 4. Akun admin
@@ -374,7 +374,7 @@ uv run ruff check .
 ### Scraper Service
 
 ```bash
-cd scraper-service
+cd crawler-harga-buku
 uv run python selftest.py
 ```
 
@@ -390,7 +390,7 @@ uv run python selftest.py
 | [`backend/BOOK-ADVISOR.md`](backend/BOOK-ADVISOR.md) | AI Book Advisor |
 | [`backend/COMMUNITY.md`](backend/COMMUNITY.md) | Book Community *(lihat catatan di bagian Fitur)* |
 | [`frontend/README.md`](frontend/README.md) | Menjalankan frontend |
-| [`scraper-service/README.md`](scraper-service/README.md) | Scraper harga marketplace |
+| [`crawler-harga-buku/README.md`](crawler-harga-buku/README.md) | Scraper harga marketplace |
 | [`frontend/AGENTS.md`](frontend/AGENTS.md) | Aturan kerja di dalam folder frontend |
 
 ---

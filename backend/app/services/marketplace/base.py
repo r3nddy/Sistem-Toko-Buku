@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
@@ -222,7 +222,6 @@ class _Candidate:
     url: str | None = None
     seller: str | None = None
     in_stock: bool | None = None
-    extra: dict = field(default_factory=dict)
 
 
 _PRICE_META_KEYS = (

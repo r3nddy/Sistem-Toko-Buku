@@ -135,11 +135,6 @@ class MarketplaceComparisonService:
         """
         return self._sources
 
-    @property
-    def prices(self) -> Any:
-        """Repository `marketplace_prices` milik permintaan ini."""
-        return self._prices
-
     async def compare_book(
         self,
         book: dict[str, Any],

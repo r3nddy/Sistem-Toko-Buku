@@ -6,9 +6,23 @@ batal dikecualikan, kategori terlaris dipilih dari item nyata, dan `growth`
 tidak dikarang ketika bulan pembanding tidak punya pendapatan.
 """
 
+from datetime import date
 from unittest.mock import MagicMock, patch
 
+from app.core.clock import store_today
 from app.services.dashboard_service import DashboardService
+
+
+def month_start(offset: int, day: int = 10) -> str:
+    """Timestamp ISO pada hari `day` di bulan `offset` bulan lalu (0 = bulan ini).
+
+    Tanggal tidak di-hardcode: `get_monthly_reports` memakai `store_today()`,
+    jadi baris contoh harus relatif terhadap bulan berjalan agar tes tetap
+    lulus kapan pun dijalankan.
+    """
+    today = store_today()
+    index = (today.year * 12 + today.month - 1) - offset
+    return date(index // 12, index % 12 + 1, day).isoformat() + "T09:00:00+00:00"
 
 
 def build_admin(order_rows):
@@ -36,12 +50,12 @@ def item(price, quantity, category):
 def test_monthly_reports_are_derived_from_real_orders():
     rows = [
         order(
-            "2026-09-10T09:00:00+00:00",
+            month_start(1),
             100000,
             items=[item(50000, 2, "Fiksi")],
         ),
         order(
-            "2026-10-05T09:00:00+00:00",
+            month_start(0, day=5),
             300000,
             items=[item(150000, 2, "Non-Fiksi")],
         ),
@@ -54,13 +68,13 @@ def test_monthly_reports_are_derived_from_real_orders():
     assert reports[0]["revenue"] == 100000
     assert reports[1]["revenue"] == 300000
     assert reports[1]["best_category"] == "Non-Fiksi"
-    # 300000 vs 100000 sebelumnya → +200.0%.
+    # 300000 vs 100000 sebelumnya → +200.0% (dihitung dari input, bukan hardcode).
     assert reports[1]["growth"] == "+200.0%"
 
 
 def test_monthly_reports_skip_cancelled_orders():
     """Pesanan batal tidak pernah dihitung sebagai penjualan."""
-    rows = [order("2026-10-01T00:00:00+00:00", 999999, status="cancelled")]
+    rows = [order(month_start(0, day=1), 999999, status="cancelled")]
 
     with patch("app.services.dashboard_service.supabase_admin", build_admin(rows)):
         reports = DashboardService.get_monthly_reports(months=1)
@@ -71,7 +85,7 @@ def test_monthly_reports_skip_cancelled_orders():
 
 def test_monthly_reports_leave_growth_blank_without_a_baseline():
     """Tanpa pendapatan bulan sebelumnya, `growth` dikosongkan, bukan dikarang."""
-    rows = [order("2026-10-02T00:00:00+00:00", 50000)]
+    rows = [order(month_start(0, day=2), 50000)]
 
     with patch("app.services.dashboard_service.supabase_admin", build_admin(rows)):
         reports = DashboardService.get_monthly_reports(months=1)

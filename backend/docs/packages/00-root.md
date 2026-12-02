@@ -11,13 +11,15 @@ dokumen proyek.
 `backend/` adalah **root proyek Python** sekaligus direktori kerja proses
 `uvicorn`. Isinya dua kelompok:
 
-1. **Kode titik masuk** — `main.py` (lokal) dan `api/index.py` (Vercel).
+1. **Kode titik masuk** — `main.py` (runner lokal `uvicorn`).
 2. **Konfigurasi & dokumentasi** — `alembic.ini`, `pyproject.toml`,
-   `requirements.txt`, `vercel.json`, `.vercelignore`, `.gitignore`,
-   `.python-version`, `.env` / `.env.example`, dan berkas `*.md`.
+   `uv.lock`, `.gitignore`, `.python-version`, `.env` / `.env.example`, dan
+   berkas `*.md`.
 
-**[Fakta]** Kedua titik masuk mengarah ke objek yang sama: `app.main:app`.
-Tidak ada logika aplikasi yang tinggal di akar backend.
+**[Fakta]** Titik masuk aplikasi adalah `app.main:app`; tidak ada logika
+aplikasi yang tinggal di akar backend. Entrypoint serverless (`api/index.py`,
+`vercel.json`) dan `requirements.txt` sudah dihapus — proyek tidak lagi
+mendeploy ke Vercel.
 
 ---
 
@@ -26,11 +28,9 @@ Tidak ada logika aplikasi yang tinggal di akar backend.
 | Berkas | Tujuan | Isi utama |
 |--------|--------|-----------|
 | `main.py` | Runner lokal | `run()` memanggil `uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=True)`; dijalankan lewat blok `if __name__ == "__main__":`. |
-| `api/index.py` | Entrypoint Vercel (serverless) | Menyisipkan direktori induk ke `sys.path`, `from app.main import app`; bila variabel lingkungan `VERCEL` ada, mematikan `openapi_url`, `docs_url`, `redoc_url` (alasan di docstring: beberapa SDK mengisi signature SSL dengan `inspect.signature` yang di Python 3.14 memicu `PydanticInvalidForJsonSchema` saat `/docs` membuat skema). Vercel hanya mengenali variabel `app`. |
 | `alembic.ini` | Konfigurasi Alembic | Menunjuk `migrations/env.py` sebagai skrip migrasi; URL DB diambil dari kode (`settings.database_url`), bukan dari `alembic.ini`. |
-| `pyproject.toml` | Metadata & alat | Konfigurasi `ruff`, `pytest` (lihat doc 12). |
-| `requirements.txt`, `uv.lock` | Dependensi | `requirements.txt` untuk instalasi pip; `uv.lock` hasil `uv`. |
-| `vercel.json`, `.vercelignore` | Deploy Vercel | Routing ke `api/index.py`, berkas yang tidak ikut diunggah. |
+| `pyproject.toml` | Metadata & alat | Dependensi runtime, konfigurasi `ruff`, `pytest` (lihat doc 12). |
+| `uv.lock` | Lockfile | Hasil `uv`; sumber tunggal versi dependensi. |
 | `.gitignore` | Git | Menyembunyikan `.env`, cache, `.venv`, dan folder `docs` (lihat catatan di §4). |
 | `.python-version` | Versi Python | Dipakai `uv`/tooling. |
 | `.env`, `.env.example` | Konfigurasi runtime | Dibaca `Settings` di `app/core/config.py`. `.env.example` mendokumentasikan **nama** variabel (mis. `SUPABASE_URL`, `DATABASE_URL`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `SCRAPER_SERVICE_URL`). **Nilai aslinya tidak ditampilkan di dokumen ini.** |
@@ -83,9 +83,8 @@ Untuk memasukkannya ke commit diperlukan `git add -f backend/docs`.
 
 ## 5. Evaluasi & rekomendasi
 
-**[Evaluasi]** Pemisahan "runner lokal" (`main.py`) dan "entrypoint serverless"
-(`api/index.py`) jelas dan tidak menduplikasi logika.
+**[Evaluasi]** Titik masuk tunggal `main.py` menjaga satu jalur startup — tidak
+ada entrypoint serverless yang perlu dijaga paralel.
 
-**[Rekomendasi]** Bila `/docs` suatu saat dibutuhkan di Vercel, pindahkan
-penonaktifan ke `app/main.py` dengan kondisi `settings.ENVIRONMENT`, sehingga
-perilakunya terdokumentasi di satu tempat alih-alih di entrypoint deploy.
+**[Rekomendasi]** Bila suatu saat deploy serverless dipakai lagi, buat
+entrypoint-nya di `api/index.py` yang hanya mengekspor `app.main:app`.

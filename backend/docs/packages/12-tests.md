@@ -117,8 +117,6 @@ izin.
 | Berkas | Isi relevan |
 |--------|-------------|
 | `pyproject.toml` | `[project]` Python ≥3.12; dev group: `pytest>=8.4.2`, `pytest-asyncio>=1.2.0`, `ruff>=0.13.0`; `[tool.ruff]` `target-version = "py312"`, `lint.ignore = ["B008"]`, per-file-ignores `BLE001` untuk 4 berkas kode |
-| `requirements.txt` | Pin runtime untuk Vercel; **tidak** memuat `pytest`/`ruff`/`alembic`/`uvicorn` |
-| `.vercelignore` | Mengecualikan `tests/`, `scripts/`, `migrations/`, `alembic.ini`, `.env*` dari bundel serverless |
 
 ---
 

@@ -5,7 +5,7 @@ edisi lain dengan judul mirip ("Bumi Cinta" untuk "Bumi Manusia"), paket atau
 tetralogi yang lebih murah per buku, buku *tentang* buku lain ("Kisah di Balik
 Bumi Manusia"), dan penjual yang memasang harga jebakan. Modul ini mengurung
 aturan itu di satu tempat, dan **disalin apa adanya** dari
-`scraper-service/src/scrapers/filtering.py`: worker menyeleksi dengan aturan
+`crawler-harga-buku/src/scrapers/filtering.py`: worker menyeleksi dengan aturan
 yang sama, lalu backend memvalidasi ulang hasilnya di sini.
 
 Modul ini tidak bergantung pada adapter maupun HTTP — hanya pada judul,

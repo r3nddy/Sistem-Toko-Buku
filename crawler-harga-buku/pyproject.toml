@@ -1,5 +1,5 @@
 [project]
-name = "scraper-service"
+name = "crawler-harga-buku"
 version = "0.1.0"
 description = "Marketplace Book Price Scraper Worker for Railway Cron"
 readme = "README.md"
