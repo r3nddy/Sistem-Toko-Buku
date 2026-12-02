@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from app.api.deps import DashboardSvc
 from app.core.security import UserPayload, require_admin
 from app.schemas.common import ApiResponse
 from app.schemas.dashboard import (
@@ -15,7 +16,6 @@ from app.schemas.dashboard import (
     MonthlyReportItem,
     SalesTimeseriesItem,
 )
-from app.services.dashboard_service import dashboard_service
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard & Laporan"])
 
@@ -23,8 +23,9 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard & Laporan"])
 @router.get("/summary", response_model=ApiResponse[DashboardKpi])
 async def get_dashboard_summary(
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: DashboardSvc,
 ):
-    summary = dashboard_service.get_summary()
+    summary = service.get_summary()
     return ApiResponse(
         sukses=True,
         pesan="Data ringkasan KPI dashboard berhasil dimuat.",
@@ -34,10 +35,11 @@ async def get_dashboard_summary(
 
 @router.get("/sales-chart", response_model=ApiResponse[list[SalesTimeseriesItem]])
 async def get_sales_chart(
+    service: DashboardSvc,
     days: int = Query(30, ge=7, le=90, description="Rentang hari tren penjualan"),
     current_user: Annotated[UserPayload, Depends(require_admin)] = None,
 ):
-    series = dashboard_service.get_sales_timeseries(days=days)
+    series = service.get_sales_timeseries(days=days)
     return ApiResponse(
         sukses=True,
         pesan="Data grafik penjualan berhasil dimuat.",
@@ -48,8 +50,9 @@ async def get_sales_chart(
 @router.get("/categories-chart", response_model=ApiResponse[list[CategorySalesSummary]])
 async def get_category_chart(
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: DashboardSvc,
 ):
-    breakdown = dashboard_service.get_category_breakdown()
+    breakdown = service.get_category_breakdown()
     return ApiResponse(
         sukses=True,
         pesan="Data proporsi penjualan kategori berhasil dimuat.",
@@ -59,10 +62,11 @@ async def get_category_chart(
 
 @router.get("/reports/monthly", response_model=ApiResponse[list[MonthlyReportItem]])
 async def get_monthly_reports(
+    service: DashboardSvc,
     months: int = Query(4, ge=1, le=24, description="Jumlah bulan terakhir yang direkap"),
     current_user: Annotated[UserPayload, Depends(require_admin)] = None,
 ):
-    reports = dashboard_service.get_monthly_reports(months=months)
+    reports = service.get_monthly_reports(months=months)
     return ApiResponse(
         sukses=True,
         pesan="Data rekapitulasi laporan bulanan berhasil dimuat.",

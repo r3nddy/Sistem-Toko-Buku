@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.api.deps import InventorySvc
 from app.core.errors import SERVICE_ERRORS
 from app.core.security import UserPayload, require_admin
 from app.schemas.common import ApiResponse, PaginatedResponse, PaginationMeta
@@ -13,19 +14,19 @@ from app.schemas.inventory import (
     StockAdjustmentRequest,
     StockMovementResponse,
 )
-from app.services.inventory_service import inventory_service
 
 router = APIRouter(prefix="/inventory", tags=["Inventori & Stok"])
 
 
 @router.get("/movements", response_model=PaginatedResponse[StockMovementResponse])
 async def list_stock_movements(
+    service: InventorySvc,
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=100),
     product_id: str | None = Query(None, description="Filter riwayat per ID produk"),
     current_user: Annotated[UserPayload, Depends(require_admin)] = None,
 ):
-    items, total = inventory_service.get_movements(
+    items, total = service.get_movements(
         page=page,
         limit=limit,
         product_id=product_id,
@@ -48,8 +49,9 @@ async def list_stock_movements(
 @router.get("/low-stock", response_model=ApiResponse[list[LowStockBookResponse]])
 async def get_low_stock_products(
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: InventorySvc,
 ):
-    low_stock_items = inventory_service.get_low_stock_products()
+    low_stock_items = service.get_low_stock_products()
     return ApiResponse(
         sukses=True,
         pesan="Daftar produk stok kritis berhasil dimuat.",
@@ -61,9 +63,10 @@ async def get_low_stock_products(
 async def adjust_stock(
     payload: StockAdjustmentRequest,
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: InventorySvc,
 ):
     try:
-        res = inventory_service.adjust_stock(payload)
+        res = service.adjust_stock(payload)
         return ApiResponse(
             sukses=True,
             pesan="Stok produk berhasil diperbarui.",

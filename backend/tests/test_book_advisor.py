@@ -22,6 +22,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from app.api.deps import get_rewards_service
 from app.api.v1 import book_advisor as advisor_api
 from app.core.security import UserPayload, require_user
 from app.main import app
@@ -633,7 +634,7 @@ def fake_service(monkeypatch):
     )
     monkeypatch.setattr(advisor_api, "session_store", store)
     monkeypatch.setattr(advisor_api, "build_service", lambda *_args, **_kwargs: service)
-    monkeypatch.setattr(advisor_api, "rewards_service", _FreeRewards())
+    app.dependency_overrides[get_rewards_service] = lambda: _FreeRewards()
     app.dependency_overrides[require_user] = lambda: UserPayload(id=USER_ID, role="user")
     return service, catalog, store
 

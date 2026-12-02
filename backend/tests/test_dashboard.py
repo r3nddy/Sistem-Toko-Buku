@@ -10,7 +10,7 @@ from datetime import date
 from unittest.mock import MagicMock, patch
 
 from app.core.clock import store_today
-from app.services.dashboard_service import DashboardService
+from app.services.dashboard_service import dashboard_service
 
 
 def month_start(offset: int, day: int = 10) -> str:
@@ -62,7 +62,7 @@ def test_monthly_reports_are_derived_from_real_orders():
     ]
 
     with patch("app.services.dashboard_service.supabase_admin", build_admin(rows)):
-        reports = DashboardService.get_monthly_reports(months=2)
+        reports = dashboard_service.get_monthly_reports(months=2)
 
     assert [r["orders"] for r in reports] == [1, 1]
     assert reports[0]["revenue"] == 100000
@@ -77,7 +77,7 @@ def test_monthly_reports_skip_cancelled_orders():
     rows = [order(month_start(0, day=1), 999999, status="cancelled")]
 
     with patch("app.services.dashboard_service.supabase_admin", build_admin(rows)):
-        reports = DashboardService.get_monthly_reports(months=1)
+        reports = dashboard_service.get_monthly_reports(months=1)
 
     assert reports[0]["orders"] == 0
     assert reports[0]["revenue"] == 0
@@ -88,14 +88,14 @@ def test_monthly_reports_leave_growth_blank_without_a_baseline():
     rows = [order(month_start(0, day=2), 50000)]
 
     with patch("app.services.dashboard_service.supabase_admin", build_admin(rows)):
-        reports = DashboardService.get_monthly_reports(months=1)
+        reports = dashboard_service.get_monthly_reports(months=1)
 
     assert reports[0]["growth"] == "-"
 
 
 def test_monthly_reports_returns_one_entry_per_requested_month():
     with patch("app.services.dashboard_service.supabase_admin", build_admin([])):
-        reports = DashboardService.get_monthly_reports(months=3)
+        reports = dashboard_service.get_monthly_reports(months=3)
 
     assert len(reports) == 3
     assert all(r["revenue"] == 0 and r["best_category"] == "-" for r in reports)

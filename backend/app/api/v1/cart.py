@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.api.deps import CartSvc
 from app.core.errors import SERVICE_ERRORS
 from app.core.security import UserPayload, require_user
 from app.schemas.cart import (
@@ -18,7 +19,7 @@ from app.schemas.cart import (
     CartResponse,
 )
 from app.schemas.common import ApiResponse
-from app.services.cart_service import CartItemNotFound, cart_service
+from app.services.cart_service import CartItemNotFound
 
 router = APIRouter(prefix="/cart", tags=["Keranjang"])
 
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/cart", tags=["Keranjang"])
 @router.get("", response_model=ApiResponse[CartResponse])
 async def get_cart(
     current_user: Annotated[UserPayload, Depends(require_user)],
+    service: CartSvc,
 ):
     """Isi keranjang milik user yang sedang login, dengan harga/stok terkini.
 
@@ -33,7 +35,7 @@ async def get_cart(
     tidak pernah menyajikan angka basi dari sisi client.
     """
     try:
-        data = cart_service.get(current_user.id)
+        data = service.get(current_user.id)
         return ApiResponse(sukses=True, pesan="Keranjang berhasil dimuat.", data=data)
     except SERVICE_ERRORS as e:
         raise HTTPException(
@@ -46,9 +48,10 @@ async def get_cart(
 async def add_cart_item(
     payload: CartItemAdd,
     current_user: Annotated[UserPayload, Depends(require_user)],
+    service: CartSvc,
 ):
     try:
-        data = cart_service.add_item(current_user.id, payload.book_id, payload.quantity)
+        data = service.add_item(current_user.id, payload.book_id, payload.quantity)
         return ApiResponse(sukses=True, pesan="Buku ditambahkan ke keranjang.", data=data)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -64,9 +67,10 @@ async def update_cart_item(
     item_id: str,
     payload: CartItemUpdate,
     current_user: Annotated[UserPayload, Depends(require_user)],
+    service: CartSvc,
 ):
     try:
-        data = cart_service.update_item(current_user.id, item_id, payload.quantity)
+        data = service.update_item(current_user.id, item_id, payload.quantity)
         return ApiResponse(sukses=True, pesan="Jumlah buku diperbarui.", data=data)
     except CartItemNotFound as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -83,9 +87,10 @@ async def update_cart_item(
 async def remove_cart_item(
     item_id: str,
     current_user: Annotated[UserPayload, Depends(require_user)],
+    service: CartSvc,
 ):
     try:
-        data = cart_service.remove_item(current_user.id, item_id)
+        data = service.remove_item(current_user.id, item_id)
         return ApiResponse(sukses=True, pesan="Buku dihapus dari keranjang.", data=data)
     except CartItemNotFound as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -99,10 +104,11 @@ async def remove_cart_item(
 @router.delete("", response_model=ApiResponse[CartResponse])
 async def clear_cart(
     current_user: Annotated[UserPayload, Depends(require_user)],
+    service: CartSvc,
 ):
     """Kosongkan keranjang. Dipanggil setelah pesanan berhasil dibuat."""
     try:
-        data = cart_service.clear(current_user.id)
+        data = service.clear(current_user.id)
         return ApiResponse(sukses=True, pesan="Keranjang dikosongkan.", data=data)
     except SERVICE_ERRORS as e:
         raise HTTPException(
@@ -115,13 +121,14 @@ async def clear_cart(
 async def merge_cart(
     payload: CartMergeInput,
     current_user: Annotated[UserPayload, Depends(require_user)],
+    service: CartSvc,
 ):
     """Gabungkan keranjang tamu (localStorage) ke keranjang server setelah login.
 
     Baris yang stoknya sudah tidak cukup dilewati, bukan menggagalkan permintaan.
     """
     try:
-        data = cart_service.merge(current_user.id, payload.items)
+        data = service.merge(current_user.id, payload.items)
         return ApiResponse(sukses=True, pesan="Keranjang digabungkan.", data=data)
     except SERVICE_ERRORS as e:
         raise HTTPException(

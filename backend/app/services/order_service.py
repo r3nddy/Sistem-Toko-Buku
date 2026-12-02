@@ -11,108 +11,23 @@ Modul ini memegang aturan bisnis paling penting di toko:
 
 Catatan transaksi: operasi lintas tabel dijalankan sebagai beberapa panggilan
 PostgREST berurutan dengan kompensasi manual, bukan satu transaksi database.
-Lihat komentar pada `_adjust_stock` untuk batasannya.
+Lihat komentar pada `StockLedger.adjust` untuk batasannya.
 """
 
 import logging
-import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.core import shipping
 from app.core.supabase import supabase_admin
 from app.schemas.order import OrderCreate, OrderStatusUpdate
+from app.services import order_rules
+from app.services.order_rules import (
+    OrderTransitionError,  # noqa: F401 — re-export untuk router
+)
+from app.services.order_stock import StockLedger
 from app.services.rewards.service import rewards_service
 
 logger = logging.getLogger(__name__)
-
-# Berapa kali nomor pesanan diacak ulang bila bentrok dengan UNIQUE constraint.
-_ORDER_NUMBER_ATTEMPTS = 5
-
-#: Status akhir: pesanan yang sudah batal/kedaluwarsa tidak boleh dihidupkan
-#: lagi — kalau boleh, pesanan batal bisa "diselesaikan" dan poin pembelian
-#: diberikan untuk transaksi yang uangnya sudah dikembalikan.
-_TERMINAL_STATUSES = frozenset({"cancelled", "expired"})
-
-
-class OrderTransitionError(ValueError):
-    """Transisi status yang ditolak aturan bisnis (bukan pesanan tidak ditemukan)."""
-
-
-def _assert_transition(old_status: str, new_status: str, payment_status: str) -> None:
-    """Tolak transisi yang memberi hak pembeli tanpa pembayaran terkonfirmasi.
-
-    `completed` adalah satu-satunya status yang memberi poin pembelian dan
-    membuka akses ulasan AI, jadi status itu hanya boleh dicapai setelah admin
-    mengonfirmasi pembayaran (`payments.status = 'success'`).
-    """
-    if old_status == new_status:
-        return
-    if old_status in _TERMINAL_STATUSES:
-        raise OrderTransitionError(
-            f"Pesanan berstatus '{old_status}' tidak dapat diubah lagi."
-        )
-    if new_status == "completed" and payment_status != "success":
-        raise OrderTransitionError(
-            "Pesanan hanya dapat diselesaikan setelah pembayaran dikonfirmasi."
-        )
-
-
-def _generate_order_number() -> str:
-    return f"INV/{datetime.now(UTC).strftime('%Y%m%d')}/{random.randint(1000, 9999)}"
-
-
-def _is_unique_violation(error: Exception) -> bool:
-    """Deteksi pelanggaran UNIQUE dari PostgREST/asyncpg tanpa bergantung librarynya."""
-    code = getattr(error, "code", None)
-    if code in ("23505", "PGRST23505"):
-        return True
-    text = str(error)
-    return "23505" in text or "duplicate key" in text.lower()
-
-
-def _dedupe_items(items: list[Any]) -> dict[str, int]:
-    """Gabungkan kuantitas per `book_id`.
-
-    Payload boleh menyebut buku yang sama lebih dari sekali; kalau tidak
-    digabung, tiap baris lolos cek stok sendiri dan stok bisa tembus.
-    """
-    totals: dict[str, int] = {}
-    for item in items:
-        totals[item.book_id] = totals.get(item.book_id, 0) + item.quantity
-    return totals
-
-
-def _adjust_stock(items: list[dict[str, Any]], sign: int) -> list[tuple[str, int]]:
-    """Ubah `books.stock` per item; kembalikan perubahan yang berhasil (`book_id`, delta)."""
-    applied: list[tuple[str, int]] = []
-    for item in items:
-        book_id = item.get("book_id")
-        if not book_id:
-            continue
-        res = supabase_admin.table("books").select("stock").eq("id", book_id).single().execute()
-        if not res.data:
-            continue
-        before = int(res.data.get("stock") or 0)
-        after = max(0, before + sign * int(item.get("quantity") or 0))
-        supabase_admin.table("books").update({"stock": after}).eq("id", book_id).execute()
-        applied.append((book_id, after - before))
-    # ponytail: read-modify-write per buku, bukan satu transaksi DB — dua checkout
-    # bersamaan masih bisa lolos cek stok yang sama. Ganti dengan RPC
-    # `adjust_stock(book_id, delta)` (satu UPDATE ... WHERE stock + delta >= 0)
-    # begitu oversell nyata mulai terjadi.
-    return applied
-
-
-def _undo_stock(applied: list[tuple[str, int]]) -> None:
-    """Balikkan perubahan stok yang sudah terjadi (kompensasi saat insert gagal)."""
-    for book_id, delta in applied:
-        res = supabase_admin.table("books").select("stock").eq("id", book_id).single().execute()
-        if not res.data:
-            continue
-        stock = int(res.data.get("stock") or 0) - delta
-        supabase_admin.table("books").update({"stock": stock}).eq("id", book_id).execute()
-
 
 def _shipping_address_json(payload: OrderCreate) -> dict[str, Any]:
     """Bentuk `orders.shipping_address` (JSONB) dari payload lama maupun kanonik."""
@@ -222,8 +137,24 @@ def _serialize_order(row: dict[str, Any], items: list[dict[str, Any]] | None = N
 
 
 class OrderService:
-    @staticmethod
-    def expire_overdue_orders() -> list[str]:
+
+    def __init__(
+        self, client: Any | None = None, stock: StockLedger | None = None
+    ) -> None:
+        # Klien disuntikkan agar tes tidak perlu mem-patch global modul. `None`
+        # berarti "baca `supabase_admin` saat dipanggil": singleton sudah
+        # terbentuk sebelum tes mengganti global itu.
+        self._client_override = client
+        # `StockLedger(client=None)` membaca `supabase_admin` **modul ini** saat
+        # dipanggil, jadi tes yang mem-patch `app.services.order_service.supabase_admin`
+        # tetap berlaku — termasuk saat gateway dibangun tanpa klien eksplisit.
+        self._stock = stock or StockLedger(client_factory=lambda: self._client)
+
+    @property
+    def _client(self) -> Any:
+        return self._client_override or supabase_admin
+
+    def expire_overdue_orders(self) -> list[str]:
         """Batalkan pesanan `pending` yang melewati `expires_at` dan kembalikan stoknya.
 
         Tanpa ini, stok yang sudah dipotong saat pesanan dibuat tertahan selamanya
@@ -231,7 +162,7 @@ class OrderService:
         (`POST /orders/expire-overdue`), bukan dari jalur baca.
         """
         overdue = (
-            supabase_admin.table("orders")
+            self._client.table("orders")
             .select("id")
             .eq("status", "pending")
             .lt("expires_at", datetime.now(UTC).isoformat())
@@ -243,21 +174,20 @@ class OrderService:
         expired: list[str] = []
         for row in overdue:
             items_res = (
-                supabase_admin.table("order_items")
+                self._client.table("order_items")
                 .select("book_id, quantity")
                 .eq("order_id", row["id"])
                 .execute()
             )
             # Tandai dulu supaya kegagalan pengembalian stok tidak mengulang
             # pemotongan; stok dikembalikan sekali per pesanan.
-            supabase_admin.table("orders").update({"status": "expired"}).eq("id", row["id"]).execute()
-            _adjust_stock(items_res.data or [], 1)
+            self._client.table("orders").update({"status": "expired"}).eq("id", row["id"]).execute()
+            self._stock.adjust(items_res.data or [], 1)
             expired.append(row["id"])
 
         return expired
 
-    @staticmethod
-    def get_list(
+    def get_list(self, 
         page: int = 1,
         limit: int = 10,
         search: str | None = None,
@@ -265,7 +195,7 @@ class OrderService:
         user_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         offset = (page - 1) * limit
-        query = supabase_admin.table("orders").select(
+        query = self._client.table("orders").select(
             "*, items:order_items(*), payments(*)", count="exact"
         )
 
@@ -287,10 +217,9 @@ class OrderService:
         total = res.count if res.count is not None else len(orders)
         return orders, total
 
-    @staticmethod
-    def get_by_id(order_id: str) -> dict[str, Any] | None:
+    def get_by_id(self, order_id: str) -> dict[str, Any] | None:
         res = (
-            supabase_admin.table("orders")
+            self._client.table("orders")
             .select("*, items:order_items(*), payments(*)")
             .eq("id", order_id)
             .single()
@@ -301,53 +230,28 @@ class OrderService:
             return None
         return _serialize_order(row, row.get("items") or [], (row.get("payments") or [None])[0])
 
-    @staticmethod
-    def create(payload: OrderCreate, user_id: str | None = None) -> dict[str, Any]:
+    def create(self, payload: OrderCreate, user_id: str | None = None) -> dict[str, Any]:
         """Buat pesanan. Harga, judul, dan berat diambil dari `books`, bukan dari client.
 
         Stok dipotong di sini — satu-satunya jalur yang memotong — dan hanya
         dikembalikan saat pesanan dibatalkan.
         """
-        quantities = _dedupe_items(payload.items)
-        book_ids = list(quantities)
-        books_res = supabase_admin.table("books").select("id, title, price, weight_gram, stock").in_("id", book_ids).execute()
+        quantities = order_rules.dedupe_items(payload.items)
+        books_res = (
+            self._client.table("books")
+            .select("id, title, price, weight_gram, stock")
+            .in_("id", list(quantities))
+            .execute()
+        )
         books = {row["id"]: row for row in (books_res.data or [])}
 
-        missing = [bid for bid in book_ids if bid not in books]
-        if missing:
-            raise ValueError(f"Buku tidak ditemukan: {', '.join(missing)}")
-
-        items_data = []
-        subtotal = 0.0
-        for book_id, quantity in quantities.items():
-            book = books[book_id]
-            stock = int(book.get("stock") or 0)
-            if stock < quantity:
-                raise ValueError(f"Stok '{book['title']}' tidak mencukupi (sisa {stock}).")
-            price = float(book["price"])
-            subtotal += price * quantity
-            items_data.append({
-                "book_id": book_id,
-                "title_snapshot": book["title"],
-                "quantity": quantity,
-                "price": price,
-                "weight_gram": int(book.get("weight_gram") or 0),
-            })
-
-        shipping_fee = float(payload.shipping_fee)
-        discount_amount = float(payload.discount_amount)
-        if shipping_fee:
-            raise ValueError(
-                "Ongkos kirim ditentukan server; kirim `shipping_option_id`, bukan `shipping_fee`."
-            )
-        if discount_amount or payload.promo_code:
-            raise ValueError(
-                "Kode promo belum tersedia, jadi diskon tidak dapat diterapkan."
-            )
-
-        # Kurir, layanan, dan tarif berasal dari daftar layanan server.
-        courier, courier_service, shipping_cost = shipping.resolve(payload.shipping_option_id)
-        total_amount = max(0.0, subtotal + shipping_cost)
+        # Validasi stok, harga, ongkir, dan penolakan angka uang dari klien ada
+        # di `order_rules` — modul murni yang bisa diuji tanpa database.
+        plan = order_rules.plan_order(payload, books)
+        items_data = plan.items
+        subtotal = plan.subtotal
+        shipping_cost = plan.shipping_cost
+        total_amount = plan.total
 
         order_data = {
             "user_id": user_id,
@@ -356,21 +260,21 @@ class OrderService:
             "shipping_cost": shipping_cost,
             "total": total_amount,
             "shipping_address": _shipping_address_json(payload),
-            "courier": courier,
-            "courier_service": courier_service,
+            "courier": plan.courier,
+            "courier_service": plan.courier_service,
             "expires_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
         }
 
         # `orders.order_number` punya UNIQUE constraint di database live. Nomor
         # diacak, jadi bentrok mungkin; coba beberapa kali sebelum menyerah.
         new_order = None
-        for _ in range(_ORDER_NUMBER_ATTEMPTS):
-            order_data["order_number"] = _generate_order_number()
+        for _ in range(order_rules.ORDER_NUMBER_ATTEMPTS):
+            order_data["order_number"] = order_rules.generate_order_number()
             try:
-                new_order = supabase_admin.table("orders").insert(order_data).execute().data[0]
+                new_order = self._client.table("orders").insert(order_data).execute().data[0]
                 break
             except Exception as e:
-                if not _is_unique_violation(e):
+                if not order_rules.is_unique_violation(e):
                     raise
         if new_order is None:
             raise ValueError("Gagal membuat nomor pesanan unik. Silakan coba lagi.")
@@ -381,11 +285,11 @@ class OrderService:
         try:
             for row in items_data:
                 row["order_id"] = order_id
-            supabase_admin.table("order_items").insert(items_data).execute()
+            self._client.table("order_items").insert(items_data).execute()
 
             # Pemrosesan pembayaran belum lengkap: baris ini hanya mencatat niat bayar,
             # tidak menandai pembayaran berhasil.
-            supabase_admin.table("payments").insert({
+            self._client.table("payments").insert({
                 "order_id": order_id,
                 "provider": "manual",
                 "method": payload.payment_method,
@@ -393,40 +297,39 @@ class OrderService:
                 "status": "pending",
             }).execute()
 
-            applied = _adjust_stock(items_data, -1)
+            applied = self._stock.adjust(items_data, -1)
         except Exception:
             # Jangan tinggalkan pesanan tanpa item, atau stok terpotong tanpa pesanan.
-            _undo_stock(applied)
-            supabase_admin.table("order_items").delete().eq("order_id", order_id).execute()
-            supabase_admin.table("orders").delete().eq("id", order_id).execute()
+            self._stock.undo(applied)
+            self._client.table("order_items").delete().eq("order_id", order_id).execute()
+            self._client.table("orders").delete().eq("id", order_id).execute()
             raise
 
-        return OrderService.get_by_id(order_id) or _serialize_order(new_order, items_data)
+        return self.get_by_id(order_id) or _serialize_order(new_order, items_data)
 
-    @staticmethod
-    def update_status(order_id: str, payload: OrderStatusUpdate) -> dict[str, Any]:
+    def update_status(self, order_id: str, payload: OrderStatusUpdate) -> dict[str, Any]:
         # RPC `update_order_status` tidak ada di database live, jadi transisi
         # dilakukan langsung.
-        current = OrderService.get_by_id(order_id)
+        current = self.get_by_id(order_id)
         if not current:
             raise ValueError(f"Pesanan dengan ID {order_id} tidak ditemukan.")
 
         old_status = current["status"]
         new_status = payload.status
 
-        _assert_transition(old_status, new_status, current.get("payment_status") or "pending")
+        order_rules.assert_transition(old_status, new_status, current.get("payment_status") or "pending")
 
         update_data: dict[str, Any] = {"status": new_status}
         if payload.tracking_number:
             update_data["tracking_number"] = payload.tracking_number
-        supabase_admin.table("orders").update(update_data).eq("id", order_id).execute()
+        self._client.table("orders").update(update_data).eq("id", order_id).execute()
 
         # Stok dipotong saat pesanan dibuat, jadi dikembalikan saat dibatalkan dari
         # status apa pun yang belum batal. `old_status == "cancelled"` membuat ini
         # idempotent: pembatalan kedua tidak menambah stok lagi.
         if new_status == "cancelled" and old_status != "cancelled":
-            items_res = supabase_admin.table("order_items").select("book_id, quantity").eq("order_id", order_id).execute()
-            _adjust_stock(items_res.data or [], 1)
+            items_res = self._client.table("order_items").select("book_id, quantity").eq("order_id", order_id).execute()
+            self._stock.adjust(items_res.data or [], 1)
 
         # Book Rewards: poin pembelian hanya untuk status `completed`. Kegagalan
         # reward tidak membatalkan perubahan status pesanan; setiap panggilan

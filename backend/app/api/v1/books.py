@@ -24,14 +24,14 @@ HTTP, dan memilih jalur cadangan.
 
 import asyncio
 import logging
-import uuid
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import RewardsSvc, rewards_http
 from app.core.security import (
     UserPayload,
     get_optional_user,
@@ -43,12 +43,16 @@ from app.schemas.ai_review import AIReviewRequest, AIReviewResponse, SpoilerLeve
 from app.schemas.book import BookCreate, BookPage, BookRead, BookUpdate
 from app.schemas.rewards import AIReviewGenerationRead
 from app.services.ai_review_service import generate_ai_book_review
-from app.services.book_service import OrmBookRepository, RestBookRepository
-from app.services.marketplace.seeding import build_default_source_rows
-from app.services.marketplace_repository import OrmMarketplaceSourceRepository
+from app.services.book_service import (
+    BookIsbnConflict,
+    BookNotFound,
+    BookWriteService,
+    OrmBookRepository,
+    RestBookRepository,
+)
 from app.services.rewards.access import FREE_LEVELS as FREE_SPOILER_LEVELS
 from app.services.rewards.errors import RewardsError
-from app.services.rewards.service import rewards_service
+from app.services.rewards.service import RewardsService
 
 logger = logging.getLogger(__name__)
 
@@ -58,20 +62,6 @@ router = APIRouter(prefix="/books", tags=["books"])
 # `OSError` wajib ikut: asyncpg melempar `socket.gaierror` mentah saat nama host
 # tidak bisa di-resolve, dan itu tidak diturunkan dari `SQLAlchemyError`.
 DB_UNREACHABLE = (SQLAlchemyError, OSError)
-
-
-def _is_isbn_conflict(error: IntegrityError) -> bool:
-    """Deteksi pelanggaran UNIQUE `uq_books_isbn` dari error IntegrityError.
-
-    `sqlstate` 23505 adalah kode pelanggaran UNIQUE standar PostgreSQL, jadi
-    dicek lebih dulu; pencocokan nama constraint dipakai sebagai cadangan untuk
-    driver yang tidak mengisi `sqlstate`.
-    """
-    orig = error.orig
-    if getattr(orig, "sqlstate", None) == "23505" or getattr(orig, "pgcode", None) == "23505":
-        return True
-    constraint_name = getattr(getattr(orig, "diag", None), "constraint_name", None)
-    return constraint_name == "uq_books_isbn" or "uq_books_isbn" in str(orig)
 
 
 def _fetch_book_from_rest(book_id: UUID) -> dict[str, Any] | None:
@@ -107,16 +97,9 @@ async def load_book_for_read(book_id: UUID, db: AsyncSession) -> dict[str, Any]:
     return row
 
 
-async def load_book_for_write(book_id: UUID, db: AsyncSession) -> Book:
-    """Ambil satu buku sebagai model ORM untuk diubah/dihapus; 404 bila tidak ada.
-
-    Tidak ada fallback ke PostgREST di sini: operasi tulis butuh instance ORM
-    yang terikat ke sesi, dan `supabase_admin` tidak bisa menggantikannya.
-    """
-    book = await OrmBookRepository(db).get_model(book_id)
-    if book is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan.")
-    return book
+def get_book_writer(db: Annotated[AsyncSession, Depends(get_db)]) -> BookWriteService:
+    """Service tulis katalog; provider terpisah agar mudah diganti di tes."""
+    return BookWriteService(db)
 
 
 @router.get("", response_model=BookPage)
@@ -153,41 +136,20 @@ async def read_book(
 @router.post("", response_model=BookRead, status_code=status.HTTP_201_CREATED)
 async def create_book(
     data: BookCreate,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    writer: Annotated[BookWriteService, Depends(get_book_writer)],
     _payload: Annotated[dict, Depends(require_admin)],
 ) -> Book:
     """Buat buku baru. Hanya admin (diverifikasi dari tabel `profiles`).
 
-    Buku baru langsung mendapat sumber marketplace bawaan (lihat
-    `app.services.marketplace.seeding`) dalam transaksi yang sama, sehingga
-    perbandingan harga bisa dipakai tanpa admin mengisi sumber satu per satu.
-    Bila ISBN bentrok, `rollback` membatalkan keduanya — tidak ada sumber yatim.
+    Buku baru langsung mendapat sumber marketplace bawaan dalam transaksi yang
+    sama; aturannya ada di `BookWriteService.create`.
     """
-    values = data.model_dump()
-    if values.get("cover_url") is not None:
-        values["cover_url"] = str(values["cover_url"])
-    book = Book(**values)
-    # `id` diisi `default=uuid.uuid4` saat flush, jadi dikirim eksplisit lebih
-    # dulu supaya baris sumber tidak perlu kueri tambahan untuk `book.id`.
-    book.id = uuid.uuid4()
-    db.add(book)
     try:
-        # `flush` menulis baris buku lebih dulu: sumber marketplace punya FK ke
-        # `books.id`, dan `commit` tunggal tetap membuat keduanya atomik.
-        await db.flush()
-        await OrmMarketplaceSourceRepository(db).create_many_if_absent(
-            build_default_source_rows(book.id, title=book.title, author=book.author)
-        )
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        if _is_isbn_conflict(exc):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="ISBN sudah terdaftar."
-            ) from exc
-        raise
-    await db.refresh(book)
-    return book
+        return await writer.create(data)
+    except BookIsbnConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
 
 @router.put("/{book_id}", response_model=BookRead)
@@ -195,39 +157,35 @@ async def create_book(
 async def update_book(
     book_id: UUID,
     data: BookUpdate,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    writer: Annotated[BookWriteService, Depends(get_book_writer)],
     _payload: Annotated[dict, Depends(require_admin)],
 ) -> Book:
     """Perbarui buku. Hanya admin. PUT dan PATCH diperlakukan sama (patch parsial)."""
-    book = await load_book_for_write(book_id, db)
-    values = data.model_dump(exclude_unset=True)
-    if values.get("cover_url") is not None:
-        values["cover_url"] = str(values["cover_url"])
-    for field, value in values.items():
-        setattr(book, field, value)
     try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        if _is_isbn_conflict(exc):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="ISBN sudah terdaftar."
-            ) from exc
-        raise
-    await db.refresh(book)
-    return book
+        return await writer.update(book_id, data)
+    except BookNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan."
+        ) from exc
+    except BookIsbnConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
 
 @router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_book(
     book_id: UUID,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    writer: Annotated[BookWriteService, Depends(get_book_writer)],
     _payload: Annotated[dict, Depends(require_admin)],
 ) -> Response:
     """Hapus buku. Hanya admin."""
-    book = await load_book_for_write(book_id, db)
-    await db.delete(book)
-    await db.commit()
+    try:
+        await writer.delete(book_id)
+    except BookNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan."
+        ) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -237,6 +195,7 @@ async def get_ai_book_review(
     payload: AIReviewRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[UserPayload | None, Depends(get_optional_user)],
+    rewards: RewardsSvc,
 ) -> AIReviewResponse:
     """Alias lama untuk `POST /ai/books/{book_id}/review`.
 
@@ -271,10 +230,10 @@ async def get_ai_book_review(
         )
     try:
         generation, _reused = await asyncio.to_thread(
-            _ai_alias_run, user, book_id, book, level
+            _ai_alias_run, rewards, user, book_id, book, level
         )
     except RewardsError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        raise rewards_http(exc) from exc
     if generation.status != "success" or not generation.result:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -284,13 +243,17 @@ async def get_ai_book_review(
 
 
 def _ai_alias_run(
-    user: UserPayload, book_id: UUID, book: dict[str, Any], level: SpoilerLevel
+    rewards: RewardsService,
+    user: UserPayload,
+    book_id: UUID,
+    book: dict[str, Any],
+    level: SpoilerLevel,
 ) -> tuple[AIReviewGenerationRead, bool]:
     # Impor lokal: `app.api.v1.ai` sendiri mengimpor `load_book_for_read` dari
     # modul ini, jadi impor di level modul akan melingkar.
     from app.api.v1.ai import _generator
 
-    return rewards_service.generate_ai_review(
+    return rewards.generate_ai_review(
         user,
         book_id=book_id,
         spoiler_level=level,

@@ -8,6 +8,7 @@ dispatch polimorfik benar-benar memilih implementasi per subclass.
 `supabase_admin` di-mock di sini, jadi tidak ada tes yang menyentuh database.
 """
 
+import inspect
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -15,7 +16,13 @@ import pytest
 
 from app.core.clock import store_today
 from app.schemas.promo import PromoUpdate
-from app.services.base import BookRepository, ReportService, SupabaseTableService
+from app.services.base import (
+    BookFallbackReader,
+    BookReader,
+    BookRepository,
+    ReportService,
+    SupabaseTableService,
+)
 from app.services.book_service import OrmBookRepository, RestBookRepository
 from app.services.category_service import CategoryService
 from app.services.dashboard_service import DashboardService
@@ -54,7 +61,7 @@ def promo_row(**overrides):
 # --- 1. Abstract base class: instansiasi harus ditolak -----------------------
 
 
-@pytest.mark.parametrize("abc_cls", [SupabaseTableService, BookRepository, ReportService])
+@pytest.mark.parametrize("abc_cls", [SupabaseTableService, ReportService])
 def test_abstract_base_cannot_be_instantiated(abc_cls):
     with pytest.raises(TypeError):
         abc_cls()
@@ -87,9 +94,30 @@ def test_crud_services_inherit_the_shared_framework():
     assert issubclass(PromoService, SupabaseTableService)
 
 
-def test_book_repositories_share_one_contract():
+def test_book_repositories_share_the_search_util():
+    """Util pencarian hidup di satu kelas dasar, bukan digandakan."""
     assert issubclass(OrmBookRepository, BookRepository)
     assert issubclass(RestBookRepository, BookRepository)
+
+
+def test_orm_book_repository_matches_the_async_reader_contract():
+    """Kontrak async: `get`/`list_page` harus benar-benar coroutine.
+
+    Dulu ABC mendeklarasikan keduanya sinkron, sehingga `OrmBookRepository`
+    melanggar kontraknya sendiri tanpa terdeteksi. Tes ini mengunci bentuk
+    yang benar: pemanggil boleh `await` pada objek bertipe `BookReader`.
+    """
+    reader: BookReader = OrmBookRepository(db=object())  # type: ignore[arg-type]
+
+    assert inspect.iscoroutinefunction(reader.get)
+    assert inspect.iscoroutinefunction(reader.list_page)
+
+
+def test_rest_book_repository_matches_the_sync_fallback_contract():
+    reader: BookFallbackReader = RestBookRepository()
+
+    assert not inspect.iscoroutinefunction(reader.get)
+    assert not inspect.iscoroutinefunction(reader.list_page)
 
 
 def test_dashboard_inherits_the_report_contract():
@@ -258,6 +286,11 @@ def test_report_service_excludes_cancelled_orders():
     assert ReportService._is_revenue_order({"status": "cancelled"}) is False
 
 
-def test_book_repositories_satisfy_the_abc_without_extra_methods():
-    """Duck typing di tes lama tetap jalan: ABC tidak menuntut method tambahan."""
-    assert set(BookRepository.__abstractmethods__) == {"get", "list_page"}
+def test_book_repository_base_is_no_longer_an_abstract_contract():
+    """Kontrak pindah ke dua `Protocol`; kelas dasar hanya menyimpan util.
+
+    Mewarisi `BookRepository` tidak lagi menjanjikan apa pun soal baca, jadi
+    `issubclass` saja tidak boleh dipakai sebagai bukti kepatuhan.
+    """
+    assert not hasattr(BookRepository, "__abstractmethods__")
+    assert BookRepository._search_term("  dune  ") == "dune"

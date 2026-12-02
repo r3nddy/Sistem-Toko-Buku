@@ -32,16 +32,25 @@ _LOW_STOCK_THRESHOLD = 5
 class DashboardService(ReportService):
     """Agregasi KPI, tren penjualan, proporsi kategori, dan rekap bulanan."""
 
-    @staticmethod
-    def get_summary() -> dict[str, Any]:
+    def __init__(self, client: Any | None = None) -> None:
+        # Klien disuntikkan agar tes tidak perlu mem-patch global modul. `None`
+        # berarti "baca `supabase_admin` saat dipanggil": singleton sudah
+        # terbentuk sebelum tes mengganti global itu.
+        self._client_override = client
+
+    @property
+    def _client(self) -> Any:
+        return self._client_override or supabase_admin
+
+    def get_summary(self) -> dict[str, Any]:
         # RPC `dashboard_summary` tidak ada di database live, jadi agregasi
         # dihitung dari `orders` + `order_items` + `books`.
-        orders = supabase_admin.table("orders").select("id, status, total").execute().data or []
-        items = supabase_admin.table("order_items").select("order_id, quantity, price").execute().data or []
+        orders = self._client.table("orders").select("id, status, total").execute().data or []
+        items = self._client.table("order_items").select("order_id, quantity, price").execute().data or []
         low_stock = (
-            supabase_admin.table("books").select("id").lte("stock", _LOW_STOCK_THRESHOLD).execute().data or []
+            self._client.table("books").select("id").lte("stock", _LOW_STOCK_THRESHOLD).execute().data or []
         )
-        customers = supabase_admin.table("profiles").select("id").eq("role", "user").execute().data or []
+        customers = self._client.table("profiles").select("id").eq("role", "user").execute().data or []
 
         # Aturan «pesanan batal bukan penjualan» diwarisi dari `ReportService`,
         # jadi hanya ada di satu tempat (lihat `_is_revenue_order`).
@@ -57,12 +66,11 @@ class DashboardService(ReportService):
             "low_stock_count": len(low_stock),
         }
 
-    @staticmethod
-    def get_sales_timeseries(days: int = 30) -> list[dict[str, Any]]:
+    def get_sales_timeseries(self, days: int = 30) -> list[dict[str, Any]]:
         # RPC `sales_timeseries` tidak ada di database live.
         since = (store_today() - timedelta(days=days - 1)).isoformat()
         orders = (
-            supabase_admin.table("orders")
+            self._client.table("orders")
             .select("created_at, status, items:order_items(quantity, price)")
             .gte("created_at", since)
             .execute()
@@ -95,11 +103,10 @@ class DashboardService(ReportService):
             })
         return series
 
-    @staticmethod
-    def get_category_breakdown() -> list[dict[str, Any]]:
+    def get_category_breakdown(self) -> list[dict[str, Any]]:
         """Proporsi penjualan per kategori, diurutkan dari pendapatan terbesar."""
         res = (
-            supabase_admin.table("order_items")
+            self._client.table("order_items")
             .select("quantity, price, books(category_id, categories(name))")
             .execute()
         )
@@ -135,8 +142,7 @@ class DashboardService(ReportService):
         result.sort(key=lambda x: x["revenue"], reverse=True)
         return result
 
-    @staticmethod
-    def get_monthly_reports(months: int = 4) -> list[dict[str, Any]]:
+    def get_monthly_reports(self, months: int = 4) -> list[dict[str, Any]]:
         """Rekap penjualan per bulan dari `orders` + `order_items` + `categories`.
 
         Satu bulan tambahan sebelum rentang ikut diambil supaya bulan tertua
@@ -152,7 +158,7 @@ class DashboardService(ReportService):
             return date(index // 12, index % 12 + 1, 1)
 
         rows = (
-            supabase_admin.table("orders")
+            self._client.table("orders")
             .select(
                 "created_at, status, total, "
                 "items:order_items(quantity, price, books(categories(name)))"

@@ -19,9 +19,10 @@ import asyncio
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import RewardsSvc, rewards_http
 from app.api.v1.books import load_book_for_read
 from app.core.security import UserPayload, require_user
 from app.db.session import get_db
@@ -34,23 +35,14 @@ from app.schemas.rewards import (
 )
 from app.services.ai_review_service import generate_ai_book_review
 from app.services.rewards.errors import RewardsError
-from app.services.rewards.service import RewardsService, rewards_service
+from app.services.rewards.service import RewardsService
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 Customer = Annotated[UserPayload, Depends(require_user)]
 Db = Annotated[AsyncSession, Depends(get_db)]
 
-
-def get_rewards_service() -> RewardsService:
-    return rewards_service
-
-
-RewardsSvc = Annotated[RewardsService, Depends(get_rewards_service)]
-
-
-def _http(exc: RewardsError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+_http = rewards_http
 
 
 def _generator(book: dict, spoiler_level: SpoilerLevel) -> AIReviewResponse:

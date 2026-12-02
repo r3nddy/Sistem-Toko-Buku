@@ -12,29 +12,19 @@ import asyncio
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
+from app.api.deps import RewardsSvc, rewards_http
 from app.core.security import UserPayload, require_user
 from app.schemas.common import ApiResponse
 from app.schemas.rewards import PointTransactionPage, RewardsMe, SpoilerAccessRead
 from app.services.rewards.errors import RewardsError
-from app.services.rewards.service import RewardsService, rewards_service
 
 router = APIRouter(prefix="/rewards", tags=["rewards"])
 
 Customer = Annotated[UserPayload, Depends(require_user)]
 
-
-def get_rewards_service() -> RewardsService:
-    """Provider terpisah agar tes dapat menyuntikkan ledger/repository palsu."""
-    return rewards_service
-
-
-RewardsSvc = Annotated[RewardsService, Depends(get_rewards_service)]
-
-
-def _http(exc: RewardsError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+_http = rewards_http
 
 
 @router.get("/me", response_model=ApiResponse[RewardsMe])

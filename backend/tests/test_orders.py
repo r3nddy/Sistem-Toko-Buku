@@ -663,7 +663,7 @@ def test_list_orders_is_scoped_to_the_authenticated_user():
         return [], 0
 
     as_user()
-    with patch("app.api.v1.orders.order_service.get_list", side_effect=fake_get_list):
+    with patch("app.api.deps.order_service.get_list", side_effect=fake_get_list):
         response = client.get("/api/v1/orders")
 
     assert response.status_code == 200
@@ -671,7 +671,7 @@ def test_list_orders_is_scoped_to_the_authenticated_user():
 
     captured.clear()
     as_admin_with_user_dependency()
-    with patch("app.api.v1.orders.order_service.get_list", side_effect=fake_get_list):
+    with patch("app.api.deps.order_service.get_list", side_effect=fake_get_list):
         response = client.get("/api/v1/orders")
 
     assert response.status_code == 200
@@ -685,7 +685,7 @@ def test_get_order_detail_rejects_another_users_order():
 
     as_user()
     with patch(
-        "app.api.v1.orders.order_service.get_by_id",
+        "app.api.deps.order_service.get_by_id",
         return_value=_serialize_order(other_order),
     ):
         response = client.get(f"/api/v1/orders/{ORDER_ID}")
@@ -699,7 +699,7 @@ def test_get_order_detail_allows_admin_to_read_any_order():
 
     as_admin_with_user_dependency()
     with patch(
-        "app.api.v1.orders.order_service.get_by_id",
+        "app.api.deps.order_service.get_by_id",
         return_value=_serialize_order(other_order),
     ):
         response = client.get(f"/api/v1/orders/{ORDER_ID}")

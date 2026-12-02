@@ -42,6 +42,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import RewardsSvc, rewards_http
 from app.core.security import UserPayload, require_user
 from app.db.session import get_db
 from app.schemas.advisor_preferences import AdvisorPreferenceUpdate
@@ -59,7 +60,7 @@ from app.services.advisor.catalog import SqlAdvisorCatalog
 from app.services.advisor.service import BookAdvisorService, build_service
 from app.services.advisor.session import InMemoryAdvisorSessionStore
 from app.services.rewards.errors import RewardsError
-from app.services.rewards.service import RewardsService, rewards_service
+from app.services.rewards.service import RewardsService
 
 logger = logging.getLogger(__name__)
 
@@ -96,12 +97,6 @@ def _not_found() -> HTTPException:
     )
 
 
-def get_rewards_service() -> RewardsService:
-    """Provider terpisah agar tes dapat menyuntikkan ledger/repository palsu."""
-    return rewards_service
-
-RewardsSvc = Annotated[RewardsService, Depends(get_rewards_service)]
-
 #: Perkiraan backend apakah pesan ini akan memanggil provider AI. Dipakai
 #: hanya untuk memutuskan *perlu menagih*, bukan untuk menghitung biaya.
 #: `False` yang keliru berarti pengguna tidak ditagih (aman baginya); `True`
@@ -109,9 +104,7 @@ RewardsSvc = Annotated[RewardsService, Depends(get_rewards_service)]
 def _will_use_model(service: BookAdvisorService) -> bool:
     return service.ai_enabled
 
-
-def _http(exc: RewardsError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+_http = rewards_http
 
 
 def _balance(service: RewardsService, user: UserPayload) -> int | None:

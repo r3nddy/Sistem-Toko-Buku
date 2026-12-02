@@ -31,7 +31,7 @@ Kontrak lain di modul ini mengikuti pembagian yang sama:
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 
@@ -167,33 +167,53 @@ class SupabaseTableService(ABC):
         return
 
 
-class BookRepository(ABC):
-    """Kontrak baca katalog buku — satu antarmuka, dua sumber data.
+class BookReader(Protocol):
+    """Kontrak baca katalog jalur **async** (SQLAlchemy).
 
-    `OrmBookRepository` (SQLAlchemy, async) dan `RestBookRepository` (PostgREST,
-    sinkron) sama-sama memenuhi kontrak ini. Mereka berbagi **kontrak**, bukan
-    implementasi: karena itu ABC ini hanya menuntut *nama method* ada, tanpa
-    memaksa bentuk `async`/`sync` — perbedaan itu justru bagian dari dua
-    implementasinya, dan memaksa satu signature seragam akan membuat typing
-    salah untuk salah satu jalur.
+    Dua jalur baca tidak bisa berbagi satu kontrak: `OrmBookRepository` memakai
+    `AsyncSession` (method `async`), sedangkan `RestBookRepository` memakai klien
+    `supabase` yang sinkron. Memaksakan satu signature bersama membuat typing
+    salah untuk salah satunya — persis kesalahan yang dulu ada di sini, ketika
+    ABC mendeklarasikan `get()` sinkron sementara implementasi ORM-nya `async`.
 
-    ABC ini juga menjadi rumah bersama bagi satu util yang sebelumnya digandakan
-    di kedua jalur: `_search_term()`. Inilah nilai nyata dari inheritance di
-    sini — bukan sekadar penanda, tapi menghapus duplikasi.
-
-    Jalur tulis (create/update/delete) sengaja **tidak** masuk kontrak ini:
-    hanya jalur baca yang punya dua implementasi untuk dipertukarkan.
+    Karena itu kontrak dipisah per model eksekusi. Pemanggil memilih jalur
+    eksplisit (`load_book_for_read` memilih keduanya dengan urutan fallback),
+    bukan menukar objek dengan tipe yang sama.
     """
 
-    @abstractmethod
-    def get(self, book_id: UUID) -> Any:
-        """Satu buku. Bentuk hasilnya (dict) disepakati kedua implementasi."""
-        raise NotImplementedError
+    async def get(self, book_id: UUID) -> dict[str, Any] | None:
+        """Satu buku sebagai dict; `None` bila barisnya tidak ada."""
+        ...
 
-    @abstractmethod
-    def list_page(self, page: int, page_size: int, q: str | None) -> Any:
-        """Satu halaman buku beserta total barisnya."""
-        raise NotImplementedError
+    async def list_page(
+        self, page: int, page_size: int, q: str | None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Satu halaman buku (dict) beserta total baris."""
+        ...
+
+
+class BookFallbackReader(Protocol):
+    """Kontrak baca katalog jalur **sinkron** (PostgREST) — hanya untuk fallback."""
+
+    def get(self, book_id: UUID) -> dict[str, Any] | None:
+        """Satu buku sebagai dict; `None` bila barisnya tidak ada."""
+        ...
+
+    def list_page(
+        self, page: int, page_size: int, q: str | None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Satu halaman buku (dict) beserta total baris."""
+        ...
+
+
+class BookRepository:
+    """Rumah util pencarian yang dipakai kedua jalur baca.
+
+    Bukan kontrak substitusi — lihat `BookReader`/`BookFallbackReader` untuk
+    itu. Kelas ini hanya menyimpan `_search_term()` yang sebelumnya digandakan
+    di kedua implementasi: satu tempat untuk aturan "kapan kata kunci dianggap
+    kosong".
+    """
 
     @staticmethod
     def _search_term(q: str | None) -> str | None:

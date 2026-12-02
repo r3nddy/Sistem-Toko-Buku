@@ -4,18 +4,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.api.deps import CategorySvc
 from app.core.errors import SERVICE_ERRORS
 from app.core.security import UserPayload, require_admin
 from app.schemas.category import CategoryCreate, CategoryResponse, CategoryUpdate
 from app.schemas.common import ApiResponse
-from app.services.category_service import category_service
 
 router = APIRouter(prefix="/categories", tags=["Kategori"])
 
 
 @router.get("", response_model=ApiResponse[list[CategoryResponse]])
-async def list_categories():
-    categories = category_service.get_all()
+async def list_categories(service: CategorySvc):
+    categories = service.get_all()
     return ApiResponse(
         sukses=True,
         pesan="Daftar kategori berhasil dimuat.",
@@ -24,8 +24,8 @@ async def list_categories():
 
 
 @router.get("/{category_id}", response_model=ApiResponse[CategoryResponse])
-async def get_category(category_id: str):
-    cat = category_service.get_by_id(category_id)
+async def get_category(category_id: str, service: CategorySvc):
+    cat = service.get_by_id(category_id)
     if not cat:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -42,9 +42,10 @@ async def get_category(category_id: str):
 async def create_category(
     payload: CategoryCreate,
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: CategorySvc,
 ):
     try:
-        new_cat = category_service.create(payload)
+        new_cat = service.create(payload)
         return ApiResponse(
             sukses=True,
             pesan=f"Kategori '{payload.name}' berhasil dibuat.",
@@ -62,8 +63,9 @@ async def update_category(
     category_id: str,
     payload: CategoryUpdate,
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: CategorySvc,
 ):
-    existing = category_service.get_by_id(category_id)
+    existing = service.get_by_id(category_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -71,7 +73,7 @@ async def update_category(
         )
 
     try:
-        updated = category_service.update(category_id, payload)
+        updated = service.update(category_id, payload)
         return ApiResponse(
             sukses=True,
             pesan="Kategori berhasil diperbarui.",
@@ -88,8 +90,9 @@ async def update_category(
 async def delete_category(
     category_id: str,
     current_user: Annotated[UserPayload, Depends(require_admin)],
+    service: CategorySvc,
 ):
-    existing = category_service.get_by_id(category_id)
+    existing = service.get_by_id(category_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -97,7 +100,7 @@ async def delete_category(
         )
 
     try:
-        category_service.delete(category_id)
+        service.delete(category_id)
         return ApiResponse(
             sukses=True,
             pesan=f"Kategori '{existing.get('name')}' berhasil dihapus.",

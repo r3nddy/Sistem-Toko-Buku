@@ -29,6 +29,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
+from app.api.deps import get_rewards_service
 from app.api.v1 import book_advisor as advisor_api
 from app.core.security import UserPayload, require_user
 from app.main import app
@@ -200,7 +201,7 @@ def billing(rewards, monkeypatch) -> None:
 
     monkeypatch.setattr(advisor_api, "build_service", _build)
     monkeypatch.setattr(advisor_api, "session_store", InMemoryAdvisorSessionStore())
-    monkeypatch.setattr(advisor_api, "rewards_service", rewards)
+    app.dependency_overrides[get_rewards_service] = lambda: rewards
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
 
