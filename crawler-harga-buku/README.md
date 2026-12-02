@@ -77,7 +77,7 @@ cp .env.example .env            # PowerShell: Copy-Item .env.example .env
 ## Persiapan Lokal
 
 ```bash
-cd scraper-service
+cd crawler-harga-buku
 uv sync
 uv run playwright install chromium
 ```
@@ -94,7 +94,7 @@ Isi `backend/.env`:
 
 ```env
 SCRAPER_SERVICE_URL=http://127.0.0.1:8001
-SCRAPER_API_TOKEN=<sama dengan scraper-service/.env>
+SCRAPER_API_TOKEN=<sama dengan crawler-harga-buku/.env>
 SCRAPER_TIMEOUT_SECONDS=20
 ```
 
@@ -185,7 +185,7 @@ harga kandidat.
 ## Struktur Folder
 
 ```text
-scraper-service/
+crawler-harga-buku/
 ├── src/
 │   ├── api.py            # FastAPI: /health, /scrape, cache 5 menit, semaphore
 │   ├── main.py           # Entry point worker cron
@@ -223,7 +223,7 @@ command berbeda.
 
 `render.yaml` di **root** repo sudah mendefinisikan Web Service Docker:
 
-- `dockerContext: ./scraper-service`, health check `/health`, region `singapore`,
+- `dockerContext: ./crawler-harga-buku`, health check `/health`, region `singapore`,
   `plan: standard`, `autoDeploy: true`.
 - Env yang diisi manual di dashboard (`sync: false`): `SCRAPER_API_TOKEN` dan
   `DATABASE_URL`; `MAX_CONCURRENT_SCRAPES=2`, `HEADLESS=true`,
@@ -241,7 +241,7 @@ command berbeda.
 ON_FAILURE` (maks. 3 percobaan).
 
 1. Railway Dashboard → **+ Create → GitHub Repo**, pilih repositori ini.
-2. Set **Root Directory** ke `/scraper-service`.
+2. Set **Root Directory** ke `/crawler-harga-buku`.
 3. Set **Start Command** sesuai tabel di atas.
 4. Environment variable:
 

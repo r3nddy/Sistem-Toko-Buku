@@ -1,4 +1,4 @@
-"""Klien scraper: harga dari service Playwright (`scraper-service`).
+"""Klien scraper: harga dari service Playwright (`crawler-harga-buku`).
 
 Chromium tidak dijalankan di proses backend: satu permintaan yang menunggu
 Chromium menahan worker FastAPI 15-25 detik dan memakai ratusan MB memori.

@@ -420,7 +420,7 @@ wheels = [
 ]
 
 [[package]]
-name = "scraper-service"
+name = "crawler-harga-buku"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
