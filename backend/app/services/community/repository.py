@@ -561,16 +561,6 @@ class OrmMessageInteractionRepository:
             )
         ).scalar_one()
 
-    async def is_helpful(self, message_id: UUID, user_id: UUID) -> bool:
-        return (
-            await self._db.execute(
-                select(ChatMessageHelpfulMark.message_id).where(
-                    ChatMessageHelpfulMark.message_id == message_id,
-                    ChatMessageHelpfulMark.user_id == user_id,
-                )
-            )
-        ).scalar_one_or_none() is not None
-
     async def lock_message(self, message_id: UUID) -> ChatMessage | None:
         """Kunci baris pesan: dua tanda bersamaan diproses berurutan.
 

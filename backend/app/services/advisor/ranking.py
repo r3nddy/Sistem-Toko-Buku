@@ -56,11 +56,6 @@ class ScoredCandidate:
     signals: Mapping[str, float]
     matched_topics: tuple[str, ...]
 
-    @property
-    def signals_available(self) -> tuple[str, ...]:
-        """Sinyal yang benar-benar dinilai untuk kandidat ini."""
-        return tuple(self.signals)
-
 def _haystack(book: CandidateBook) -> str:
     """Teks gabungan yang boleh dicari: judul, penulis, kategori, deskripsi."""
     return " ".join(

@@ -42,15 +42,9 @@ def conflict(message: str) -> CommunityError:
     return CommunityError(409, message)
 
 
-def invalid(message: str) -> CommunityError:
-    """Kursor atau parameter yang tidak valid."""
-    return CommunityError(422, message)
-
-
 __all__ = [
     "CommunityError",
     "conflict",
     "forbidden",
-    "invalid",
     "not_found_group",
 ]

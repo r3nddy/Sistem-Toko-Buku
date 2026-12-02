@@ -30,16 +30,6 @@ ACTIONABLE_PREFERENCES: tuple[str, ...] = (
     "favorite_authors",
 )
 
-#: Preferensi yang tidak punya metadata pendukung di katalog. Disimpan bila
-#: pengguna menyebutkannya, tetapi tidak pernah dipakai untuk memberi skor dan
-#: tidak ditanyakan.
-UNSCORED_PREFERENCES: tuple[str, ...] = (
-    "preferred_length",
-    "preferred_language",
-    "format_preferences",
-    "availability_preferences",
-)
-
 def _merge_list(existing: list[str], delta: list[str] | None) -> list[str]:
     """Gabungkan dua daftar teks tanpa duplikat (case-insensitive)."""
     if not delta:
@@ -139,15 +129,6 @@ def parse_delta(raw: Any) -> PreferenceDelta:
         return PreferenceDelta.model_validate(raw)
     except ValidationError:
         return PreferenceDelta()
-
-def delta_from_user_changes(changes: dict[str, Any]) -> PreferenceDelta:
-    """Perubahan eksplisit dari pengguna (PATCH) dibentuk sebagai delta.
-
-    Daftar yang dikirim pengguna menggantikan daftar lama (permintaan langsung,
-    bukan tebakan dari percakapan), sehingga `replace_lists` disetel di
-    `merge_preferences`.
-    """
-    return parse_delta(changes)
 
 def merge_user_changes(current: BookPreferences, changes: dict[str, Any]) -> BookPreferences:
     """Terapkan PATCH pengguna: daftar diganti, field skalar diubah bila dikirim."""
