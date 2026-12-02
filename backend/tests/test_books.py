@@ -8,17 +8,13 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from app.api.v1.books import (
-    _is_isbn_conflict,
-    list_books,
-    load_book_for_read,
-    load_book_for_write,
-)
+from app.api.v1.books import list_books, load_book_for_read
 from app.core.security import UserPayload, get_current_user, require_admin
 from app.db.session import get_db
 from app.main import app
 from app.models import Book
 from app.schemas.book import BookCreate, BookPage, BookUpdate
+from app.services.book_service import BookNotFound, BookWriteService, is_isbn_conflict
 from app.services.marketplace.scraper_client import SCRAPER_SUPPORTED_SLUGS
 
 
@@ -325,31 +321,33 @@ async def test_load_book_for_read_raises_404_when_missing_everywhere():
     assert exc.value.status_code == 404
 
 @pytest.mark.asyncio
-async def test_load_book_for_write_raises_404_without_rest_fallback():
-    """Operasi tulis tidak punya jalur alternatif: baris hilang = 404."""
-    with pytest.raises(HTTPException) as exc:
-        await load_book_for_write(UUID(int=7), FakeSession(result=None))
+async def test_book_writer_raises_domain_error_without_rest_fallback():
+    """Operasi tulis tidak punya jalur alternatif; service melempar error domain.
 
-    assert exc.value.status_code == 404
+    Pemetaan ke 404 dikerjakan router (`BookNotFound` → `HTTPException`), jadi
+    yang diuji di sini adalah kontrak service-nya.
+    """
+    with pytest.raises(BookNotFound):
+        await BookWriteService(FakeSession(result=None)).get_model(UUID(int=7))
 
 
 def test_isbn_conflict_detected_from_sqlstate():
     orig = Exception("duplicate key value violates unique constraint")
     orig.sqlstate = "23505"
 
-    assert _is_isbn_conflict(IntegrityError("insert", {}, orig))
+    assert is_isbn_conflict(IntegrityError("insert", {}, orig))
 
 
 def test_isbn_conflict_detected_from_constraint_name():
     orig = Exception('duplicate key value violates unique constraint "uq_books_isbn"')
 
-    assert _is_isbn_conflict(IntegrityError("insert", {}, orig))
+    assert is_isbn_conflict(IntegrityError("insert", {}, orig))
 
 
 def test_unrelated_integrity_error_is_not_an_isbn_conflict():
     orig = Exception("null value in column violates not-null constraint")
 
-    assert not _is_isbn_conflict(IntegrityError("insert", {}, orig))
+    assert not is_isbn_conflict(IntegrityError("insert", {}, orig))
 
 
 @pytest.mark.asyncio

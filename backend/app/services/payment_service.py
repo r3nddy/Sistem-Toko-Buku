@@ -86,19 +86,8 @@ def _is_payment_migration_missing(error: Exception) -> bool:
 
 
 def _signed_urls(paths: list[str]) -> dict[str, str | None]:
-    """Signed URL per path; kegagalan Storage tidak menggagalkan pembacaan data."""
-    if not paths:
-        return {}
-    bucket = supabase_admin.storage.from_(settings.STORAGE_BUCKET_PAYMENT_PROOFS)
-    result: dict[str, str | None] = {}
-    for path in paths:
-        try:
-            res = bucket.create_signed_url(path, settings.PAYMENT_PROOF_SIGNED_URL_TTL)
-            result[path] = res.get("signedURL") or res.get("signedUrl")
-        except Exception:  # Storage opsional saat bucket belum dibuat
-            logger.warning("Gagal membuat signed URL bukti pembayaran", exc_info=True)
-            result[path] = None
-    return result
+    """Kompatibilitas: delegasi ke `PaymentProofStorage.signed_urls`."""
+    return PaymentProofStorage().signed_urls(paths)
 
 
 def _proof_read(row: dict[str, Any], url: str | None) -> PaymentProofRead:
@@ -184,13 +173,68 @@ def _audit(
         logger.exception("Gagal mencatat audit pembayaran %s (%s)", payment["id"], action)
 
 
+class PaymentProofStorage:
+    """Penyimpanan berkas bukti pembayaran (bucket privat Supabase Storage).
+
+    Signed URL berumur pendek dibuat di sini, bukan di router: URL adalah detail
+    penyimpanan, dan browser tidak boleh menyentuh bucket langsung.
+    """
+
+    def __init__(self, client: Any | None = None) -> None:
+        self._client_override = client
+
+    @property
+    def _bucket(self) -> Any:
+        client = self._client_override or supabase_admin
+        return client.storage.from_(settings.STORAGE_BUCKET_PAYMENT_PROOFS)
+
+    def signed_urls(self, paths: list[str]) -> dict[str, str | None]:
+        """Signed URL per path; kegagalan Storage tidak menggagalkan pembacaan data."""
+        if not paths:
+            return {}
+        result: dict[str, str | None] = {}
+        for path in paths:
+            try:
+                res = self._bucket.create_signed_url(
+                    path, settings.PAYMENT_PROOF_SIGNED_URL_TTL
+                )
+                result[path] = res.get("signedURL") or res.get("signedUrl")
+            except Exception:  # Storage opsional saat bucket belum dibuat
+                logger.warning("Gagal membuat signed URL bukti pembayaran", exc_info=True)
+                result[path] = None
+        return result
+
+    def upload(self, storage_path: str, file_bytes: bytes, content_type: str) -> None:
+        self._bucket.upload(
+            path=storage_path,
+            file=file_bytes,
+            file_options={"content-type": content_type, "upsert": "false"},
+        )
+
+    def remove(self, storage_path: str) -> None:
+        """Hapus berkas yatim; kegagalan hanya dicatat (best effort)."""
+        try:
+            self._bucket.remove([storage_path])
+        except Exception:  # noqa: BLE001 - pembersihan terbaik-usaha
+            logger.warning("Bukti yatim tidak dapat dihapus: %s", storage_path)
+
+
 class PaymentService:
+
+    def __init__(self, client: Any | None = None) -> None:
+        # Klien disuntikkan agar tes tidak perlu mem-patch global modul. `None`
+        # berarti "baca `supabase_admin` saat dipanggil": singleton sudah
+        # terbentuk sebelum tes mengganti global itu.
+        self._client_override = client
+
+    @property
+    def _client(self) -> Any:
+        return self._client_override or supabase_admin
     # ---------------------------------------------------------------- pembacaan
 
-    @staticmethod
-    def _order(order_id: str) -> dict[str, Any] | None:
+    def _order(self, order_id: str) -> dict[str, Any] | None:
         res = (
-            supabase_admin.table("orders")
+            self._client.table("orders")
             .select("*, items:order_items(*), payments(*)")
             .eq("id", order_id)
             .single()
@@ -198,10 +242,9 @@ class PaymentService:
         )
         return res.data or None
 
-    @staticmethod
-    def _payment_of_order(order_id: str) -> dict[str, Any] | None:
+    def _payment_of_order(self, order_id: str) -> dict[str, Any] | None:
         res = (
-            supabase_admin.table("payments")
+            self._client.table("payments")
             .select("*")
             .eq("order_id", order_id)
             .order("created_at", desc=True)
@@ -210,13 +253,12 @@ class PaymentService:
         )
         return (res.data or [None])[0]
 
-    @staticmethod
-    def get_for_owner(order_id: str, user_id: str) -> PaymentRead:
+    def get_for_owner(self, order_id: str, user_id: str) -> PaymentRead:
         """Pembayaran milik `user_id`; pesanan orang lain dilaporkan 404."""
-        order = PaymentService._order(order_id)
+        order = self._order(order_id)
         if not order or order.get("user_id") != user_id:
             raise _not_found()
-        payment = PaymentService._payment_of_order(order_id)
+        payment = self._payment_of_order(order_id)
         if not payment:
             raise _not_found()
         try:
@@ -228,12 +270,11 @@ class PaymentService:
         urls = _signed_urls([row["storage_path"] for row in proofs])
         return _serialize_payment(payment, proofs, urls)
 
-    @staticmethod
-    def list_for_admin(
+    def list_for_admin(self, 
         page: int, limit: int, status_filter: PaymentStatusView | None, search: str | None
     ) -> tuple[list[PaymentAdminListItem], int]:
         """Daftar pembayaran untuk dashboard admin, filter di database."""
-        query = supabase_admin.table("payments").select(
+        query = self._client.table("payments").select(
             "*, order:orders!inner(order_number, created_at, status, shipping_address, total)",
             count="exact",
         )
@@ -291,13 +332,12 @@ class PaymentService:
 
         return items, total
 
-    @staticmethod
-    def get_for_admin(payment_id: str) -> PaymentDetailRead:
-        res = supabase_admin.table("payments").select("*").eq("id", payment_id).single().execute()
+    def get_for_admin(self, payment_id: str) -> PaymentDetailRead:
+        res = self._client.table("payments").select("*").eq("id", payment_id).single().execute()
         payment = res.data
         if not payment:
             raise _not_found()
-        order = PaymentService._order(payment["order_id"])
+        order = self._order(payment["order_id"])
         if not order:
             raise _not_found()
         try:
@@ -322,8 +362,7 @@ class PaymentService:
 
     # ---------------------------------------------------------------- penulisan
 
-    @staticmethod
-    def submit_proof(
+    def submit_proof(self, 
         order_id: str,
         user_id: str,
         file_bytes: bytes,
@@ -334,18 +373,18 @@ class PaymentService:
 
         Status akhirnya selalu `pending` (under_review) — tidak pernah `success`.
         """
-        order = PaymentService._order(order_id)
+        order = self._order(order_id)
         if not order or order.get("user_id") != user_id:
             raise _not_found()
 
-        payment = PaymentService._payment_of_order(order_id)
+        payment = self._payment_of_order(order_id)
         if not payment:
             raise _not_found()
 
         # Bukti `pending` yang masih terbuka berarti admin sedang memeriksa;
         # unggahan kedua hanya akan membuat dua bukti bersaing.
         current_view = status_view(
-            payment, "pending" if PaymentService._current_pending_proof(payment) else None
+            payment, "pending" if self._current_pending_proof(payment) else None
         )
         if current_view == "under_review":
             raise _conflict("Bukti pembayaran sedang diperiksa admin. Tunggu keputusannya.")
@@ -365,13 +404,9 @@ class PaymentService:
             raise PaymentError(str(exc), code) from None
 
         storage_path = f"orders/{order_id}/{uuid.uuid4().hex}.{extension}"
-        bucket = supabase_admin.storage.from_(settings.STORAGE_BUCKET_PAYMENT_PROOFS)
+        storage = PaymentProofStorage()
         try:
-            bucket.upload(
-                path=storage_path,
-                file=file_bytes,
-                file_options={"content-type": content_type, "upsert": "false"},
-            )
+            storage.upload(storage_path, file_bytes, content_type)
         except Exception as exc:
             logger.exception("Gagal mengunggah bukti pembayaran untuk %s", order_id)
             raise PaymentError(
@@ -381,7 +416,7 @@ class PaymentService:
 
         # Bukti lama milik pembayaran yang sama digantikan; riwayat tetap utuh.
         try:
-            supabase_admin.table("payment_proofs").update({"status": "superseded"}).eq(
+            self._client.table("payment_proofs").update({"status": "superseded"}).eq(
                 "payment_id", payment["id"]
             ).eq("status", "pending").execute()
         except Exception:  # noqa: BLE001 - belum ada bukti lama = tidak ada yang diganti
@@ -389,7 +424,7 @@ class PaymentService:
 
         was_rejected = payment.get("status") == "failed"
         try:
-            new_proof = supabase_admin.table("payment_proofs").insert({
+            new_proof = self._client.table("payment_proofs").insert({
                 "payment_id": payment["id"],
                 "order_id": order_id,
                 "storage_path": storage_path,
@@ -407,7 +442,7 @@ class PaymentService:
         try:
             # Compare-and-set: hanya mengubah baris yang masih boleh menerima bukti.
             updated = (
-                supabase_admin.table("payments")
+                self._client.table("payments")
                 .update({
                     "status": "pending",
                     "current_proof_id": new_proof["id"],
@@ -430,10 +465,7 @@ class PaymentService:
             raise
         if not updated:
             # Balapan dengan admin/penghapusan: buang berkas yatim.
-            try:
-                bucket.remove([storage_path])
-            except Exception:  # noqa: BLE001 - pembersihan terbaik-usaha
-                logger.warning("Bukti yatim tidak dapat dihapus: %s", storage_path)
+            storage.remove(storage_path)
             raise _conflict("Status pembayaran berubah. Muat ulang halaman lalu coba lagi.")
 
         _audit(
@@ -444,101 +476,114 @@ class PaymentService:
             proof_id=new_proof["id"],
             filename=new_proof.get("original_filename"),
         )
-        return PaymentService.get_for_owner(order_id, user_id)
+        return self.get_for_owner(order_id, user_id)
 
-    @staticmethod
-    def approve(payment_id: str, admin_id: str) -> PaymentRead:
-        payment = PaymentService._payment(payment_id)
-        order_total = PaymentService._order_total(payment["order_id"])
+    def approve(self, payment_id: str, admin_id: str) -> PaymentRead:
+        """Konfirmasi pembayaran. Nominal wajib sama dengan total tagihan."""
+        payment = self._payment(payment_id)
+        order_total = self._order_total(payment["order_id"])
         if abs(float(payment.get("amount") or 0) - order_total) > 0.01:
             raise _conflict(
                 "Nominal pembayaran tidak sama dengan total tagihan pesanan. Periksa ulang."
             )
 
-        current = PaymentService._current_pending_proof(payment)
+        now = datetime.now(UTC).isoformat()
+        return self._decide(
+            payment,
+            admin_id,
+            payment_changes={
+                "status": "success",
+                "verified_by": admin_id,
+                "verified_at": now,
+                "rejection_reason": None,
+                "paid_at": now,
+                "updated_at": now,
+            },
+            proof_changes={"status": "approved", "reviewed_by": admin_id, "reviewed_at": now},
+            audit_action="payment_approved",
+            audit_details={"amount": float(payment.get("amount") or 0)},
+        )
+
+    def reject(self, payment_id: str, admin_id: str, reason: str) -> PaymentRead:
+        """Tolak pembayaran. Alasan wajib dan terlihat oleh pembeli."""
+        reason = reason.strip()
+        if len(reason) < 10:
+            raise PaymentError("Alasan penolakan minimal 10 karakter.")
+
+        payment = self._payment(payment_id)
+        now = datetime.now(UTC).isoformat()
+        return self._decide(
+            payment,
+            admin_id,
+            payment_changes={
+                "status": "failed",
+                "rejection_reason": reason,
+                "verified_by": admin_id,
+                "verified_at": now,
+                "updated_at": now,
+            },
+            proof_changes={
+                "status": "rejected",
+                "reviewed_by": admin_id,
+                "reviewed_at": now,
+                "review_note": reason,
+            },
+            audit_action="payment_rejected",
+            audit_details={"reason": reason},
+        )
+
+    def _decide(self, 
+        payment: dict[str, Any],
+        admin_id: str,
+        *,
+        payment_changes: dict[str, Any],
+        proof_changes: dict[str, Any],
+        audit_action: str,
+        audit_details: dict[str, Any],
+    ) -> PaymentRead:
+        """Terapkan satu keputusan admin secara compare-and-set.
+
+        Urutannya tetap: kunci pembayaran (`WHERE status='pending'`) → tandai
+        bukti → audit. Dua klik bersamaan menghasilkan satu baris terupdate;
+        yang kalah mendapat 409.
+        """
+        payment_id = payment["id"]
+        current = self._current_pending_proof(payment)
         if not current:
             raise _conflict("Tidak ada bukti pembayaran yang menunggu verifikasi.")
 
-        now = datetime.now(UTC).isoformat()
-        # `WHERE status='pending'` = pengaman approve ganda.
-        updated = PaymentService._update_payment_decision(payment_id, {
-            "status": "success",
-            "verified_by": admin_id,
-            "verified_at": now,
-            "rejection_reason": None,
-            "paid_at": now,
-            "updated_at": now,
-        })
-        if not updated:
+        if not self._update_payment_decision(payment_id, payment_changes):
             raise _conflict("Pembayaran ini sudah diproses. Muat ulang halaman.")
 
-        approved = (
-            supabase_admin.table("payment_proofs")
-            .update({"status": "approved", "reviewed_by": admin_id, "reviewed_at": now})
+        decided = (
+            self._client.table("payment_proofs")
+            .update(proof_changes)
             .eq("id", current["id"])
             .eq("status", "pending")
             .execute()
             .data
         )
-        if not approved:
-            logger.warning("Bukti %s sudah berubah saat approve %s", current["id"], payment_id)
+        if not decided:
+            logger.warning("Bukti %s sudah berubah saat %s %s", current["id"], audit_action, payment_id)
 
-        _audit(
-            payment, "payment_approved", admin_id, "admin",
-            proof_id=current["id"], amount=float(payment.get("amount") or 0),
-        )
-        return PaymentService.get_for_admin(payment_id).payment
-
-    @staticmethod
-    def reject(payment_id: str, admin_id: str, reason: str) -> PaymentRead:
-        reason = reason.strip()
-        if len(reason) < 10:
-            raise PaymentError("Alasan penolakan minimal 10 karakter.")
-
-        payment = PaymentService._payment(payment_id)
-        current = PaymentService._current_pending_proof(payment)
-        if not current:
-            raise _conflict("Tidak ada bukti pembayaran yang menunggu verifikasi.")
-
-        now = datetime.now(UTC).isoformat()
-        updated = PaymentService._update_payment_decision(payment_id, {
-            "status": "failed",
-            "rejection_reason": reason,
-            "verified_by": admin_id,
-            "verified_at": now,
-            "updated_at": now,
-        })
-        if not updated:
-            raise _conflict("Pembayaran ini sudah diproses. Muat ulang halaman.")
-
-        supabase_admin.table("payment_proofs").update({
-            "status": "rejected", "reviewed_by": admin_id, "reviewed_at": now, "review_note": reason,
-        }).eq("id", current["id"]).eq("status", "pending").execute()
-
-        _audit(
-            payment, "payment_rejected", admin_id, "admin",
-            proof_id=current["id"], reason=reason,
-        )
-        return PaymentService.get_for_admin(payment_id).payment
+        _audit(payment, audit_action, admin_id, "admin", proof_id=current["id"], **audit_details)
+        return self.get_for_admin(payment_id).payment
 
     # ------------------------------------------------------------------ helpers
 
-    @staticmethod
-    def _payment(payment_id: str) -> dict[str, Any]:
-        res = supabase_admin.table("payments").select("*").eq("id", payment_id).single().execute()
+    def _payment(self, payment_id: str) -> dict[str, Any]:
+        res = self._client.table("payments").select("*").eq("id", payment_id).single().execute()
         if not res.data:
             raise _not_found()
         return res.data
 
-    @staticmethod
-    def _order_total(order_id: str) -> float:
-        res = supabase_admin.table("orders").select("total").eq("id", order_id).single().execute()
+    def _order_total(self, order_id: str) -> float:
+        res = self._client.table("orders").select("total").eq("id", order_id).single().execute()
         if not res.data:
             raise _not_found()
         return float(res.data.get("total") or 0)
 
-    @staticmethod
-    def _current_pending_proof(payment: dict[str, Any]) -> dict[str, Any] | None:
+    def _current_pending_proof(self, payment: dict[str, Any]) -> dict[str, Any] | None:
         """Bukti yang menunggu review: hanya baris berstatus `pending`.
 
         Tidak memakai `current_proof_id` sebagai syarat — pointer bisa basi;
@@ -546,7 +591,7 @@ class PaymentService:
         """
         try:
             res = (
-                supabase_admin.table("payment_proofs")
+                self._client.table("payment_proofs")
                 .select("*")
                 .eq("payment_id", payment["id"])
                 .eq("status", "pending")
@@ -560,8 +605,7 @@ class PaymentService:
             return None
         return (res.data or [None])[0]
 
-    @staticmethod
-    def _update_payment_decision(payment_id: str, data: dict[str, Any]) -> bool:
+    def _update_payment_decision(self, payment_id: str, data: dict[str, Any]) -> bool:
         """Tulis keputusan admin dengan compare-and-set; `False` bila sudah diproses.
 
         Jika kolom `verified_*`/`rejection_reason` belum ada (migrasi belum
@@ -569,7 +613,7 @@ class PaymentService:
         """
         try:
             updated = (
-                supabase_admin.table("payments")
+                self._client.table("payments")
                 .update(data)
                 .eq("id", payment_id)
                 .eq("status", "pending")

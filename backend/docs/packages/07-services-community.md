@@ -17,7 +17,7 @@ Docstring paket menyebut pembagiannya: `permissions` (aturan murni),
 |--------|------:|--------------|----------------|
 | `__init__.py` | — | Docstring pembagian tanggung jawab | Dokumentasi paket |
 | `permissions.py` | 130 | `ROLE_OWNER`, `ROLE_MODERATOR`, `ROLE_MEMBER`, `can_create_group`, `can_delete_message`, `can_moderate_prompt`, `can_mark_helpful`, ... | Matriks izin **murni**, tanpa I/O |
-| `errors.py` | 117 | `CommunityError(status_code, message)`, factory `not_found_group()`, ... | Error domain tanpa impor FastAPI |
+| `errors.py` | 117 | `CommunityError(ServiceError)`, factory `not_found_group()`, ... | Error domain tanpa impor FastAPI |
 | `repository.py` | 617 | `OrmGroupRepository`, `OrmMemberRepository`, `OrmMessageRepository`, `OrmInteractionRepository` | Satu-satunya jalur SQL (`AsyncSession`) |
 | `rate_limit.py` | 78 | `MAX_MESSAGES_PER_WINDOW = 10`, `WINDOW_SECONDS = 10.0`, `SendRateLimiter` | Jendela geser per `(user_id, group_id)` |
 | `group_service.py` | 248 | `_user_uuid`, `_is_admin`, `summary_from_row`, `detail_from_row`, `GroupService` | Grup: `list`, `detail`, `create`, `update`, `delete`, `join`, `leave`, `load_visible`, `lock`, `commit`, `rollback` |
@@ -108,13 +108,17 @@ aturan bisa diuji tanpa DB (`tests/test_community.py::test_permission_matrix`).
 
 ## 4. `errors.py` — hierarki error domain (fakta)
 
-**[Fakta]** `CommunityError` membawa `status_code` dan `message`, lalu router
+**[Fakta]** `CommunityError` mewarisi `ServiceError` (`app/core/service_error.py`)
+yang membawa `status_code` dan `message`, lalu router
 menerjemahkannya:
 
 ```python
+# app/api/deps.py
+def community_http(exc: CommunityError, *, retry_after: bool = True) -> HTTPException:
+    ...
 # app/api/v1/community.py
 def _http(exc: CommunityError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=exc.message)
+    return community_http(exc)
 ```
 Docstring modul menjelaskan pilihan status (404 untuk menyembunyikan eksistensi,
 403 untuk aksi terlarang pada resource terlihat, 409 untuk konflik aturan).

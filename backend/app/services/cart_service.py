@@ -11,6 +11,7 @@ from typing import Any
 
 from app.core.supabase import supabase_admin
 from app.schemas.cart import CartMergeItem
+from supabase import Client
 
 # Kolom `books` yang dipakai untuk mengisi harga/stok keranjang.
 _BOOK_FIELDS = "id, title, author, price, stock, cover_url"
@@ -51,10 +52,19 @@ class CartService:
     memvalidasi ulang saat pesanan dibuat.
     """
 
-    @staticmethod
-    def _get_or_create_cart(user_id: str) -> dict[str, Any]:
+    def __init__(self, client: Client | None = None) -> None:
+        # Klien disuntikkan agar tes dapat memakai fake tanpa mem-patch global.
+        # `None` berarti "baca `supabase_admin` saat dipanggil", bukan "salin
+        # sekarang": singleton sudah terbentuk sebelum tes mengganti global itu.
+        self._client_override = client
+
+    @property
+    def _client(self) -> Client:
+        return self._client_override or supabase_admin
+
+    def _get_or_create_cart(self, user_id: str) -> dict[str, Any]:
         res = (
-            supabase_admin.table("carts")
+            self._client.table("carts")
             .select("id, user_id")
             .eq("user_id", user_id)
             .execute()
@@ -63,12 +73,11 @@ class CartService:
         if rows:
             return rows[0]
         # UNIQUE(user_id) menjamin tidak ada dua keranjang per user.
-        return supabase_admin.table("carts").insert({"user_id": user_id}).execute().data[0]
+        return self._client.table("carts").insert({"user_id": user_id}).execute().data[0]
 
-    @staticmethod
-    def _item_rows(cart_id: str) -> list[dict[str, Any]]:
+    def _item_rows(self, cart_id: str) -> list[dict[str, Any]]:
         res = (
-            supabase_admin.table("cart_items")
+            self._client.table("cart_items")
             .select("id, book_id, quantity")
             .eq("cart_id", cart_id)
             .order("created_at")
@@ -76,15 +85,13 @@ class CartService:
         )
         return res.data or []
 
-    @staticmethod
-    def _fetch_books(book_ids: list[str]) -> dict[str, dict[str, Any]]:
+    def _fetch_books(self, book_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not book_ids:
             return {}
-        res = supabase_admin.table("books").select(_BOOK_FIELDS).in_("id", book_ids).execute()
+        res = self._client.table("books").select(_BOOK_FIELDS).in_("id", book_ids).execute()
         return {row["id"]: row for row in (res.data or [])}
 
-    @staticmethod
-    def _serialize(cart_id: str, rows: list[dict[str, Any]],
+    def _serialize(self, cart_id: str, rows: list[dict[str, Any]],
                    books: dict[str, dict[str, Any]]) -> dict[str, Any]:
         items: list[dict[str, Any]] = []
         total_items = 0
@@ -136,31 +143,27 @@ class CartService:
             "total_price": total_price,
         }
 
-    @staticmethod
-    def get(user_id: str) -> dict[str, Any]:
-        cart = CartService._get_or_create_cart(user_id)
-        rows = CartService._item_rows(cart["id"])
-        books = CartService._fetch_books([r["book_id"] for r in rows if r.get("book_id")])
-        return CartService._serialize(cart["id"], rows, books)
+    def get(self, user_id: str) -> dict[str, Any]:
+        cart = self._get_or_create_cart(user_id)
+        rows = self._item_rows(cart["id"])
+        books = self._fetch_books([r["book_id"] for r in rows if r.get("book_id")])
+        return self._serialize(cart["id"], rows, books)
 
-    @staticmethod
-    def _require_book(book_id: str) -> dict[str, Any]:
-        res = supabase_admin.table("books").select(_BOOK_FIELDS).eq("id", book_id).execute()
+    def _require_book(self, book_id: str) -> dict[str, Any]:
+        res = self._client.table("books").select(_BOOK_FIELDS).eq("id", book_id).execute()
         rows = res.data or []
         if not rows:
             raise ValueError(f"Buku dengan ID {book_id} tidak ditemukan.")
         return rows[0]
 
-    @staticmethod
-    def _require_quantity(book: dict[str, Any], quantity: int) -> None:
+    def _require_quantity(self, book: dict[str, Any], quantity: int) -> None:
         stock = int(book.get("stock") or 0)
         if quantity > stock:
             raise ValueError(f"Stok '{book.get('title')}' tidak mencukupi (sisa {stock}).")
         if quantity > _MAX_QUANTITY:
             raise ValueError(f"Jumlah maksimal {_MAX_QUANTITY} eksemplar per buku.")
 
-    @staticmethod
-    def add_item(user_id: str, book_id: str, quantity: int) -> dict[str, Any]:
+    def add_item(self, user_id: str, book_id: str, quantity: int) -> dict[str, Any]:
         """Tambahkan `quantity` ke baris yang ada (bukan menimpanya).
 
         Menjumlahkan dulu lalu memvalidasi terhadap `books.stock` mencegah
@@ -169,25 +172,24 @@ class CartService:
         if not _is_uuid(book_id):
             raise ValueError("Buku tidak valid untuk dimasukkan ke keranjang.")
 
-        book = CartService._require_book(book_id)
-        cart = CartService._get_or_create_cart(user_id)
+        book = self._require_book(book_id)
+        cart = self._get_or_create_cart(user_id)
         existing = next(
-            (r for r in CartService._item_rows(cart["id"]) if r.get("book_id") == book_id),
+            (r for r in self._item_rows(cart["id"]) if r.get("book_id") == book_id),
             None,
         )
         total = int(existing["quantity"]) + quantity if existing else quantity
-        CartService._require_quantity(book, total)
+        self._require_quantity(book, total)
 
-        supabase_admin.table("cart_items").upsert(
+        self._client.table("cart_items").upsert(
             {"cart_id": cart["id"], "book_id": book_id, "quantity": total},
             on_conflict="cart_id,book_id",
         ).execute()
-        return CartService.get(user_id)
+        return self.get(user_id)
 
-    @staticmethod
-    def _item_by_id(item_id: str) -> dict[str, Any] | None:
+    def _item_by_id(self, item_id: str) -> dict[str, Any] | None:
         res = (
-            supabase_admin.table("cart_items")
+            self._client.table("cart_items")
             .select("id, cart_id, book_id, quantity")
             .eq("id", item_id)
             .execute()
@@ -195,8 +197,7 @@ class CartService:
         rows = res.data or []
         return rows[0] if rows else None
 
-    @staticmethod
-    def _owned_item(user_id: str, item_id: str) -> dict[str, Any]:
+    def _owned_item(self, user_id: str, item_id: str) -> dict[str, Any]:
         """Ambil item dan pastikan ia milik keranjang user ini.
 
         Kepemilikan diperiksa eksplisit, bukan diserahkan ke filter query, supaya
@@ -204,34 +205,30 @@ class CartService:
         Baris milik user lain sengaja tidak dibedakan dari baris yang tidak ada,
         agar keberadaan keranjang orang lain tidak bocor lewat kode status.
         """
-        cart = CartService._get_or_create_cart(user_id)
-        item = CartService._item_by_id(item_id)
+        cart = self._get_or_create_cart(user_id)
+        item = self._item_by_id(item_id)
         if not item or item.get("cart_id") != cart["id"]:
             raise CartItemNotFound(f"Item keranjang {item_id} tidak ditemukan.")
         return item
 
-    @staticmethod
-    def update_item(user_id: str, item_id: str, quantity: int) -> dict[str, Any]:
-        item = CartService._owned_item(user_id, item_id)
-        CartService._require_quantity(CartService._require_book(item["book_id"]), quantity)
+    def update_item(self, user_id: str, item_id: str, quantity: int) -> dict[str, Any]:
+        item = self._owned_item(user_id, item_id)
+        self._require_quantity(self._require_book(item["book_id"]), quantity)
 
-        supabase_admin.table("cart_items").update({"quantity": quantity}).eq("id", item_id).execute()
-        return CartService.get(user_id)
+        self._client.table("cart_items").update({"quantity": quantity}).eq("id", item_id).execute()
+        return self.get(user_id)
 
-    @staticmethod
-    def remove_item(user_id: str, item_id: str) -> dict[str, Any]:
-        CartService._owned_item(user_id, item_id)
-        supabase_admin.table("cart_items").delete().eq("id", item_id).execute()
-        return CartService.get(user_id)
+    def remove_item(self, user_id: str, item_id: str) -> dict[str, Any]:
+        self._owned_item(user_id, item_id)
+        self._client.table("cart_items").delete().eq("id", item_id).execute()
+        return self.get(user_id)
 
-    @staticmethod
-    def clear(user_id: str) -> dict[str, Any]:
-        cart = CartService._get_or_create_cart(user_id)
-        supabase_admin.table("cart_items").delete().eq("cart_id", cart["id"]).execute()
-        return CartService.get(user_id)
+    def clear(self, user_id: str) -> dict[str, Any]:
+        cart = self._get_or_create_cart(user_id)
+        self._client.table("cart_items").delete().eq("cart_id", cart["id"]).execute()
+        return self.get(user_id)
 
-    @staticmethod
-    def merge(user_id: str, items: list[CartMergeItem]) -> dict[str, Any]:
+    def merge(self, user_id: str, items: list[CartMergeItem]) -> dict[str, Any]:
         """Gabungkan keranjang tamu (localStorage) setelah login.
 
         Baris yang tidak valid dilewati, bukan menggagalkan permintaan: merge
@@ -241,11 +238,11 @@ class CartService:
             if not _is_uuid(item.book_id):
                 continue
             try:
-                CartService.add_item(user_id, item.book_id, item.quantity)
+                self.add_item(user_id, item.book_id, item.quantity)
             except ValueError:
                 # Stok kurang / buku hilang: sisa keranjang tetap di-merge.
                 continue
-        return CartService.get(user_id)
+        return self.get(user_id)
 
 
 cart_service = CartService()

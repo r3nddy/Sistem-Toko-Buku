@@ -16,7 +16,14 @@ PostgREST, sehingga saldo tidak pernah dihitung di Python.
 | `access.py` | 102 | `FREE_LEVELS`, `PAID_LEVELS`, `ACCESS_FREE`, `ACCESS_PURCHASE`, `ACCESS_POINTS`, `purchase_points`, `evaluate_access` | Rumus akses spoiler, fungsi murni |
 | `errors.py` | 117 | `RewardsError(status_code, code, message)` + factory `insufficient_points`, `daily_cap_reached`, `idempotency_conflict`, `reward_already_claimed`, `not_eligible`, `invalid_request`, `from_rpc_error` | Error domain + kode mesin |
 | `repository.py` | 470 | `LedgerGateway` (`Protocol`), `SupabaseLedger`, `RewardsRepository`, `ledger_gateway` | Akses data + gateway RPC |
-| `service.py` | 876 | `LedgerResult`, `RewardsService`, `rewards_service`, konstanta `STALE_GENERATION_AFTER`, `RECENT_REWARDS_LIMIT` | Orkestrasi seluruh alur reward |
+| `core.py` | 75 | `RewardsCore`, `LedgerResult`, `_now_iso` | State bersama (`_ledger`, `_repo`), `rules()`, `_apply()` |
+| `account.py` | 121 | `AccountRewards`, `RECENT_REWARDS_LIMIT` | Ringkasan pengguna, riwayat transaksi, saldo, akses spoiler |
+| `purchase.py` | 65 | `PurchaseRewards` | `reward_order`, `reverse_order` |
+| `content.py` | 167 | `ContentRewards` | Reward ulasan, kontribusi komunitas, jawaban membantu |
+| `admin.py` | 179 | `AdminRewards` | Aturan, penyesuaian manual, backfill, rekonsiliasi, aktivitas |
+| `billing.py` | 78 | `AdvisorBilling` | Biaya/potong/refund pesan advisor |
+| `generation.py` | 231 | `AiReviewGeneration`, `STALE_GENERATION_AFTER`, `ReviewGenerator` | Siklus generasi ulasan AI |
+| `service.py` | ~60 | `RewardsService` (facade), `rewards_service` | Merangkai semua mixin di atas |
 
 ---
 
@@ -136,7 +143,8 @@ saldo di Python; saldo `balance_after` dikembalikan oleh RPC.
 
 | Aspek | Evaluasi | Rekomendasi |
 |-------|----------|-------------|
-| `service.py` 876 baris | Kelas terbesar di backend; tiga domain (reward, spoiler, AI billing) | Pecah menjadi `RewardService`, `SpoilerAccessService`, `AIBillingService` yang berbagi `LedgerGateway` |
+| `service.py` | Dulu 876 baris dengan enam domain | **Sudah dipecah** jadi tujuh modul; `service.py` tinggal facade |
+| Pemilihan mixin vs komposisi | Method berbagi satu state, termasuk `_apply` yang di-patch tes | Mixin: satu instance, enam alasan berubah |
 | `access.py` | Fungsi murni, teruji (`test_purchase_points_floor_per_10000`) | Pertahankan sebagai acuan |
 | `TRANSACTION_TYPES` di `app/models/rewards.py` | Belum memuat `ai_chat_charge` (doc 04) | Selaraskan dengan migrasi 12 |
 | Docstring `__init__.py` | Sudah diperbarui 2026-10-30 (sebelumnya menyebut "tahap ini hanya katalog") | Pertahankan deskripsi per modul |
@@ -146,7 +154,8 @@ saldo di Python; saldo `balance_after` dikembalikan oleh RPC.
 ## 7. Kesimpulan
 
 - **[Fakta]** Satu katalog aturan, satu gateway `Protocol`, satu repository,
-  satu kelas service besar, satu hierarki error berkode.
+  satu hierarki error berkode, dan tujuh modul orkestrasi yang dirakit
+  `RewardsService`.
 - **[Evaluasi]** Pemisahan layer bersih (aturan murni vs I/O vs orkestrasi);
-  masalah utama hanya ukuran kelas.
-- **[Rekomendasi]** Pecah `service.py` per domain; samakan vocabulary dengan DB.
+  ukuran kelas kini mengikuti tanggung jawab.
+- **[Rekomendasi]** Samakan vocabulary `TRANSACTION_TYPES` dengan DB.

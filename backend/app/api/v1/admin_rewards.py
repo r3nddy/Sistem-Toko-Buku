@@ -15,8 +15,9 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
+from app.api.deps import RewardsSvc, rewards_http
 from app.core.security import UserPayload, require_admin
 from app.schemas.common import ApiResponse
 from app.schemas.rewards import (
@@ -28,22 +29,12 @@ from app.schemas.rewards import (
     RewardRulesUpdate,
 )
 from app.services.rewards.errors import RewardsError
-from app.services.rewards.service import RewardsService, rewards_service
 
 router = APIRouter(prefix="/admin/rewards", tags=["admin-rewards"])
 
 Admin = Annotated[UserPayload, Depends(require_admin)]
 
-
-def get_rewards_service() -> RewardsService:
-    return rewards_service
-
-
-RewardsSvc = Annotated[RewardsService, Depends(get_rewards_service)]
-
-
-def _http(exc: RewardsError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+_http = rewards_http
 
 
 @router.get("/rules", response_model=ApiResponse[RewardRulesRead])

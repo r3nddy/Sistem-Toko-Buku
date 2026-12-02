@@ -109,22 +109,23 @@ app.add_api_route(f"{settings.API_V1_PREFIX}/me", auth.get_my_profile, methods=[
 | Pola | Contoh | Makna |
 |------|--------|-------|
 | `except SERVICE_ERRORS as e: raise HTTPException(400, ...)` | `categories.py`, `cart.py`, `promos.py`, `inventory.py`, `orders.py` | Error input/klien DB → 400 |
-| `except CommunityError as exc: raise _http(exc)` | `community.py`, `reviews.py` | Error domain → status dari error |
-| `except RewardsError as exc: raise _http(exc)` | `rewards.py`, `ai.py`, `admin_rewards.py`, `book_advisor.py` | Sama, untuk domain rewards |
+| `except CommunityError as exc: raise community_http(exc)` | `community.py`, `reviews.py` | Error domain → status dari error |
+| `except RewardsError as exc: raise rewards_http(exc)` | `rewards.py`, `ai.py`, `admin_rewards.py`, `book_advisor.py`, `books.py` | Sama, untuk domain rewards |
 | `except PaymentError as exc: raise http_error(exc)` | `payments.py` | Sama, untuk domain pembayaran |
 | `except OrderTransitionError` / `PromoNotFound` | `orders.py`, `promos.py` | Status transisi tidak sah / 404 |
-| `except IntegrityError → _is_isbn_conflict → 409` | `books.py` | Bentrok ISBN |
+| `except BookIsbnConflict → 409` | `books.py` | Bentrok ISBN (dideteksi `BookWriteService`) |
 | `except DB_UNREACHABLE → fallback PostgREST` | `books.py` | Hanya kegagalan lapisan DB |
 
-**[Fakta]** `_http()` / `_ok()` adalah helper **di dalam modul router**, bukan
-di `app/core`. Fungsi kecil ini muncul di banyak berkas dengan implementasi
-hampir sama (`HTTPException(status_code=exc.status_code, detail=exc.detail)`
-dan `ApiResponse(sukses=True, pesan=..., data=data)`).
+**[Fakta]** Penerjemah error domain kini tinggal di `app/api/deps.py`:
+`rewards_http(exc)` dan `community_http(exc, retry_after=...)`. Router
+mengimpor alias `_http` agar badan handler tidak berubah.
 
-**[Evaluasi]** Duplikasi kecil namun nyata.
+**[Fakta]** `community_http` hanya memasang header `Retry-After` bila diminta.
+`community.py` memintanya (pembatas kirim), `reviews.py` tidak (429 di sana
+adalah kuota harian, bukan jeda singkat).
 
-**[Rekomendasi]** Pindahkan `_http` dan `_ok` ke satu modul bersama
-(mis. `app/api/v1/_helpers.py`) agar perilakunya konsisten satu sumber.
+**[Fakta]** `_ok()` masih per-modul: bentuknya tiga baris dan hanya dipakai
+`community.py`/`reviews.py`, jadi belum dipindahkan.
 
 ---
 
@@ -132,7 +133,7 @@ dan `ApiResponse(sukses=True, pesan=..., data=data)`).
 
 ### `books.py` (297 baris)
 **[Fakta]** Berisi logika jalur baca ORM → fallback PostgREST
-(`load_book_for_read`), helper ISBN (`_is_isbn_conflict`), dan endpoint CRUD +
+(`load_book_for_read`), helper ISBN (`is_isbn_conflict`, di `book_service`), dan endpoint CRUD +
 ulasan AI lama (`deprecated=True`). Alur tulisnya:
 
 ```python
@@ -144,7 +145,7 @@ await OrmMarketplaceSourceRepository(db).create_many_if_absent(build_default_sou
 await db.commit()
 ```
 `IntegrityError` dari `flush()`/`commit()` diterjemahkan ke 409 bila
-`_is_isbn_conflict` benar.
+`is_isbn_conflict` benar.
 
 **[Evaluasi]** Menggabungkan "cara membaca buku" (dipakai modul lain) dengan
 endpoint katalog membuat `books.py` menjadi utilitas tidak resmi.

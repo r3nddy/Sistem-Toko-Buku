@@ -124,8 +124,8 @@ paket service memilih salah satunya:
 | Satu `APIRouter` per modul, didaftarkan di `app/main.py` | `router = APIRouter(prefix="/categories", ...)` | 01, 13 |
 | Envelope respons `ApiResponse[T]` / `PaginatedResponse[T]` | `app/schemas/common.py` | 05 |
 | Alias tipe dependency `Db`, `CurrentUser`, `GroupSvc`, ... | `Db = Annotated[AsyncSession, Depends(get_db)]` | 01, 03 |
-| Error domain → HTTP di router, bukan di service | `CommunityError` + `_http()` | 06, 07 |
-| Singleton modul untuk service tanpa state | `category_service = CategoryService()` | 06 |
+| Error domain → HTTP di router, bukan di service | `ServiceError` → `service_http()` (`app/api/deps.py`) | 06, 07 |
+| Singleton modul untuk service tanpa state, disuntik lewat `Depends` | `app/api/deps.py` → `get_category_service` | 06 |
 | Fungsi provider `Depends` untuk service yang butuh sesi DB | `comparison_service(db)`, `get_group_service(db)` | 01, 08 |
 | Fungsi murni untuk aturan domain | `permissions.py`, `advisor/ranking.py`, `rewards/access.py` | 07, 09, 10 |
 
@@ -141,7 +141,7 @@ paket service memilih salah satunya:
 | `app/models` | Model dipisah per domain | Sebagian tabel hanya lewat PostgREST → tidak ada model (disengaja, terdokumentasi) |
 | `app/schemas` | Validasi kuat, generik PEP 695 | Beberapa schema besar (community, book_advisor) |
 | `app/services` | Perbedaan "CRUD satu tabel" vs "orkestrasi stateless" terdokumentasi | `InventoryService`/`PaymentService`/`OrderService` sangat besar (400–600 baris) |
-| `community/` | Izin murni, error domain, repository ORM rapi | Belum ada ABC untuk repository (konsistensi dengan `BookRepository`) |
+| `community/` | Izin murni, error domain, repository ORM rapi | Belum ada `Protocol` untuk repository (konsistensi dengan `BookReader`) |
 | `marketplace/` | Adapter + registry polimorfik, validator deterministik teruji | Slug di-hard-code sebagai `Literal` di schema |
 | `rewards/` | Ledger via `Protocol`, kode error mesin | `service.py` ±870 baris |
 | `advisor/` | Pemisahan preferensi/ranking/katalog/sesi yang jelas | Sesi in-memory per proses |

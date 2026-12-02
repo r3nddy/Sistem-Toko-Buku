@@ -89,7 +89,8 @@ tidak melewati `require_user`.
 
 | Kelompok | Contoh tes |
 |----------|------------|
-| Abstraksi | `test_abstract_base_cannot_be_instantiated` (param `[SupabaseTableService, BookRepository, ReportService]`), `test_subclass_missing_an_abstract_method_is_still_rejected` |
+| Abstraksi | `test_abstract_base_cannot_be_instantiated` (param `[SupabaseTableService, ReportService]`), `test_subclass_missing_an_abstract_method_is_still_rejected` |
+| Kontrak baca | `test_orm_book_repository_matches_the_async_reader_contract`, `test_rest_book_repository_matches_the_sync_fallback_contract` |
 | Enkapsulasi | `test_private_table_name_is_inaccessible_from_outside`, `test_table_name_property_is_read_only`, `test_promo_view_hides_its_raw_row` |
 | Polimorfisme / template method | `test_get_all_dispatches_to_each_subclass_serializer`, `test_promo_delete_hook_runs_before_the_framework_delete` |
 | Regresi kontrak | `test_inherited_framework_methods_are_not_redefined_by_subclasses`, `test_search_term_is_shared_by_both_book_repositories` |

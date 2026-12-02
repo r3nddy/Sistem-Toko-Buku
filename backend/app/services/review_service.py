@@ -35,7 +35,7 @@ from app.schemas.review import (
     ReviewSummary,
     ReviewUpdate,
 )
-from app.services.community.errors import CommunityError, conflict
+from app.services.review_errors import ReviewError, conflict
 from app.services.review_repository import OrmReviewRepository, ReviewRow
 
 MAX_REVIEWS_PER_DAY = 5
@@ -110,9 +110,9 @@ class ReviewService:
         self, user: UserPayload, book_id: UUID, payload: ReviewCreate
     ) -> ReviewRead:
         if not await self._reviews.book_exists(book_id):
-            raise CommunityError(404, "Buku tidak ditemukan.")
+            raise ReviewError(404, "Buku tidak ditemukan.")
         if _looks_like_spam(payload.body):
-            raise CommunityError(
+            raise ReviewError(
                 422, "Ulasan terdeteksi sebagai spam. Tulis ulasan yang lebih jelas."
             )
 
@@ -123,7 +123,7 @@ class ReviewService:
 
         since = datetime.now(UTC) - timedelta(days=1)
         if await self._reviews.count_recent_by_user(user_id, since=since) >= MAX_REVIEWS_PER_DAY:
-            raise CommunityError(
+            raise ReviewError(
                 429, "Terlalu banyak ulasan dalam sehari. Coba lagi besok."
             )
 
@@ -144,16 +144,16 @@ class ReviewService:
     ) -> ReviewRead:
         review = await self._reviews.get_for_update(review_id)
         if review is None:
-            raise CommunityError(404, "Ulasan tidak ditemukan.")
+            raise ReviewError(404, "Ulasan tidak ditemukan.")
         if review.user_id != _user_uuid(user) and not _is_admin(user):
             # 404, bukan 403: keberadaan ulasan orang lain tidak perlu dibocorkan.
-            raise CommunityError(404, "Ulasan tidak ditemukan.")
+            raise ReviewError(404, "Ulasan tidak ditemukan.")
         if review.status == "rewarded":
             raise conflict("Ulasan yang sudah mendapat poin tidak dapat diubah.")
 
         changes = payload.model_dump(exclude_unset=True)
         if "body" in changes and _looks_like_spam(changes["body"]):
-            raise CommunityError(
+            raise ReviewError(
                 422, "Ulasan terdeteksi sebagai spam. Tulis ulasan yang lebih jelas."
             )
         # Ulasan yang ditolak kembali ke antrean moderasi setelah diperbaiki.
@@ -201,7 +201,7 @@ class ReviewService:
     ) -> ReviewRead:
         review = await self._reviews.get_for_update(review_id)
         if review is None:
-            raise CommunityError(404, "Ulasan tidak ditemukan.")
+            raise ReviewError(404, "Ulasan tidak ditemukan.")
         if review.status == "rewarded":
             raise conflict("Ulasan ini sudah disetujui dan diberi poin.")
         if review.status == "approved":

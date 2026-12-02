@@ -19,8 +19,17 @@ from app.schemas.inventory import StockAdjustmentRequest
 
 class InventoryService:
     """Penyesuaian stok dan pembacaan riwayat pergerakan (stateless)."""
-    @staticmethod
-    def get_movements(
+
+    def __init__(self, client: Any | None = None) -> None:
+        # Klien disuntikkan agar tes tidak perlu mem-patch global modul. `None`
+        # berarti "baca `supabase_admin` saat dipanggil": singleton sudah
+        # terbentuk sebelum tes mengganti global itu.
+        self._client_override = client
+
+    @property
+    def _client(self) -> Any:
+        return self._client_override or supabase_admin
+    def get_movements(self, 
         page: int = 1,
         limit: int = 10,
         product_id: str | None = None,
@@ -29,7 +38,7 @@ class InventoryService:
         # diturunkan dari `order_items` buku (setiap item memotong stok saat
         # pesanan dibuat, lihat `OrderService.create`).
         offset = (page - 1) * limit
-        query = supabase_admin.table("order_items").select(
+        query = self._client.table("order_items").select(
             "id, book_id, title_snapshot, quantity, price, order_id, created_at:orders(created_at), books(title)",
             count="exact",
         )
@@ -61,13 +70,12 @@ class InventoryService:
         total = res.count if res.count is not None else len(movements)
         return movements, total
 
-    @staticmethod
-    def adjust_stock(payload: StockAdjustmentRequest) -> dict[str, Any]:
+    def adjust_stock(self, payload: StockAdjustmentRequest) -> dict[str, Any]:
         """Sesuaikan stok langsung di tabel `books` (RPC `adjust_stock` tidak ada
         di database live). Penyesuaian manual lewat jalur ini; pemotongan karena
         penjualan dilakukan `OrderService.create`, dan pengembaliannya dilakukan
         `OrderService.update_status` saat pesanan dibatalkan."""
-        res = supabase_admin.table("books").select("stock, title").eq("id", payload.product_id).single().execute()
+        res = self._client.table("books").select("stock, title").eq("id", payload.product_id).single().execute()
         book = res.data
         if not book:
             raise ValueError(f"Produk dengan ID {payload.product_id} tidak ditemukan.")
@@ -84,7 +92,7 @@ class InventoryService:
         if stock_after < 0:
             raise ValueError(f"Stok produk {book.get('title')} tidak mencukupi (sisa {stock_before}).")
 
-        supabase_admin.table("books").update({"stock": stock_after}).eq("id", payload.product_id).execute()
+        self._client.table("books").update({"stock": stock_after}).eq("id", payload.product_id).execute()
 
         return {
             "product_id": payload.product_id,
@@ -94,10 +102,9 @@ class InventoryService:
             "sukses": True,
         }
 
-    @staticmethod
-    def get_low_stock_products() -> list[dict[str, Any]]:
+    def get_low_stock_products(self) -> list[dict[str, Any]]:
         # View `low_stock_products` tidak ada di database live.
-        res = supabase_admin.table("books").select("id, title, author, stock, cover_url").lte("stock", 5).execute()
+        res = self._client.table("books").select("id, title, author, stock, cover_url").lte("stock", 5).execute()
         return res.data or []
 
 
