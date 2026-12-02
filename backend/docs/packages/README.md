@@ -45,7 +45,6 @@ Untuk penjelasan konsep OOP dan SOLID secara menyeluruh (lintas paket), lihat
 ```
 backend/
 ├── main.py                  # uvicorn runner lokal
-├── api/index.py             # entrypoint Vercel (serverless)
 ├── app/
 │   ├── main.py              # objek FastAPI: CORS, lifespan, include_router
 │   ├── api/v1/              # 18 modul router  → doc 01
@@ -138,7 +137,7 @@ paket service memilih salah satunya:
 |-------|----------|-------------|
 | `app/api/v1` | Router tipis, otorisasi terbaca dari berkasnya, error dipetakan seragam | Router `marketplaces.py` mengimpor helper dari `books.py`; satu modul (community, books) menangani banyak resource |
 | `app/core` | Konfigurasi terpusat, JWT di satu tempat, `SERVICE_ERRORS` sempit | `supabase_admin` berupa global (sulit diganti di tes tanpa monkeypatch) |
-| `app/db` | `get_db` generator sederhana, `NullPool` untuk serverless | Daftar pemakai di docstring harus ikut diperbarui saat pemakai baru muncul (lihat §3) |
+| `app/db` | `get_db` generator sederhana, pool dengan `pool_pre_ping`/`pool_recycle` | Daftar pemakai di docstring harus ikut diperbarui saat pemakai baru muncul (lihat §3) |
 | `app/models` | Model dipisah per domain | Sebagian tabel hanya lewat PostgREST → tidak ada model (disengaja, terdokumentasi) |
 | `app/schemas` | Validasi kuat, generik PEP 695 | Beberapa schema besar (community, book_advisor) |
 | `app/services` | Perbedaan "CRUD satu tabel" vs "orkestrasi stateless" terdokumentasi | `InventoryService`/`PaymentService`/`OrderService` sangat besar (400–600 baris) |

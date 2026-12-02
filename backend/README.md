@@ -43,7 +43,7 @@ Dokumentasi terkait:
 
 Dependensi inti: FastAPI, SQLAlchemy 2 (async) + asyncpg, Pydantic v2 /
 pydantic-settings, `supabase` (PostgREST + Storage + Auth), httpx, PyJWT,
-slowapi, Alembic & uvicorn (lokal saja).
+Alembic & uvicorn (lokal saja).
 
 ---
 
@@ -233,17 +233,15 @@ Ringkasan suite: [`docs/packages/12-tests.md`](docs/packages/12-tests.md).
 
 ---
 
-## Deploy (Vercel)
+## Deploy
 
-- [`vercel.json`](vercel.json) mengarahkan semua request ke
-  [`api/index.py`](api/index.py) (ASGI app, `maxDuration` 60 dtk, `app/**`
-  disertakan sebagai file).
-- Bila variabel `VERCEL` ada: `/docs`, `/redoc`, dan `openapi.json` dimatikan,
-  dan `app/db/session.py` memakai `NullPool`.
-- Dependensi serverless dipasang dari [`requirements.txt`](requirements.txt)
-  (tanpa `alembic`/`uvicorn`). **Migrasi dijalankan dari mesin lokal**, bukan
-  dari deployment.
-- `main.py` tidak dipakai di Vercel; modul aplikasinya sama (`app.main:app`).
+Deployment serverless (Vercel) sudah tidak dipakai: `vercel.json`, `.vercelignore`,
+`api/index.py`, dan `requirements.txt` dihapus. Dependensi dikelola lewat
+`pyproject.toml` + `uv.lock` (`uv sync`). Migrasi dijalankan dari mesin lokal
+(`uv run alembic upgrade head`).
+
+Variabel `VERCEL_FRONTEND_PROJECTS` dan pola `*.vercel.app` di CORS tetap
+didukung untuk **frontend** yang di-host di Vercel.
 
 ---
 
