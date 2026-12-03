@@ -8,6 +8,9 @@ memanggil ``POST /scrape`` lalu menyimpan hasilnya sebagai snapshot.
 Worker cron (`python -m src.main`) tetap tersedia dan memakai pipeline yang
 sama; bedanya, cron menyimpan ke database sendiri.
 
+Bentuk OOP: cache dan batas konkurensi dibungkus `ScrapeCache`/`ScrapeGate`,
+sehingga router hanya menyusun objek lalu menerjemahkan HTTP.
+
 Jalankan::
 
     uv run python -m src.api
@@ -19,6 +22,7 @@ import asyncio
 import logging
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -27,9 +31,17 @@ from pydantic import BaseModel, Field
 
 from src.browser import browser_manager
 from src.config import settings
-from src.pipeline import scrape_book_offers
+from src.pipeline import BookScrapeResult, ScrapePipeline
 
 logger = logging.getLogger("scraper_api")
+
+#: Umur cache hasil scrape (detik). Klik berulang pada buku yang sama dilayani
+#: dari memori, bukan menekan marketplace lagi.
+CACHE_TTL_SECONDS = 300.0
+
+#: Batas jumlah entri cache sebelum entri kedaluwarsa dibuang.
+CACHE_MAX_ENTRIES = 200
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -40,11 +52,9 @@ async def lifespan(_: FastAPI):
     finally:
         await browser_manager.close()
 
+
 app = FastAPI(title="Scraper Service", version="0.1.0", lifespan=lifespan)
 
-#: Batasi scraping bersamaan: tiap scrape membuka 5 tab Chromium, dan tanpa
-#: batas beberapa permintaan bersamaan bisa menghabiskan memori container.
-_scrape_slots = asyncio.Semaphore(settings.MAX_CONCURRENT_SCRAPES)
 
 class ScrapeRequest(BaseModel):
     """Satu buku yang hendak dicari harganya."""
@@ -54,6 +64,7 @@ class ScrapeRequest(BaseModel):
     #: Kata kunci per marketplace dari `marketplace_sources.search_keyword`.
     keywords: dict[str, str] = Field(default_factory=dict)
 
+
 class ScrapeResponse(BaseModel):
     """Penawaran terbaik per marketplace, plus alasan yang tidak dapat penawaran."""
 
@@ -61,17 +72,75 @@ class ScrapeResponse(BaseModel):
     failures: dict[str, str]
 
 
-_CACHE: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[float, Any]] = {}
-CACHE_TTL_SECONDS = 300.0  # 5 menit
+class ScrapeCache:
+    """Cache hasil scrape per (judul, penulis, kata kunci) dengan TTL."""
 
-def _cache_key(payload: ScrapeRequest) -> tuple[str, str, tuple[tuple[str, str], ...]]:
-    return (
-        payload.title.strip().lower(),
-        (payload.author or "").strip().lower(),
-        tuple(sorted(payload.keywords.items())),
-    )
+    def __init__(
+        self,
+        ttl_seconds: float = CACHE_TTL_SECONDS,
+        max_entries: int = CACHE_MAX_ENTRIES,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._ttl = ttl_seconds
+        self._max_entries = max_entries
+        self._clock = clock
+        self._items: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[float, Any]] = {}
 
-def _format_response(result: Any) -> ScrapeResponse:
+    @staticmethod
+    def key(payload: ScrapeRequest) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+        return (
+            payload.title.strip().lower(),
+            (payload.author or "").strip().lower(),
+            tuple(sorted(payload.keywords.items())),
+        )
+
+    def get(self, key: tuple[str, str, tuple[tuple[str, str], ...]]) -> Any | None:
+        entry = self._items.get(key)
+        if entry is None:
+            return None
+        stored_at, result = entry
+        if self._clock() - stored_at >= self._ttl:
+            self._items.pop(key, None)
+            return None
+        return result
+
+    def put(self, key: tuple[str, str, tuple[tuple[str, str], ...]], result: Any) -> None:
+        self._items[key] = (self._clock(), result)
+        if len(self._items) > self._max_entries:
+            now = self._clock()
+            for stale_key, (stored_at, _) in list(self._items.items()):
+                if now - stored_at >= self._ttl:
+                    self._items.pop(stale_key, None)
+
+
+class ScrapeGate:
+    """Batasi scraping bersamaan: tiap scrape membuka 5 tab Chromium, dan tanpa
+    batas beberapa permintaan bersamaan bisa menghabiskan memori container."""
+
+    def __init__(
+        self,
+        slots: int | None = None,
+        wait_seconds: float = 1.0,
+        *,
+        acquire: Callable[[float], Awaitable[None]] | None = None,
+    ) -> None:
+        self._semaphore = asyncio.Semaphore(slots or settings.MAX_CONCURRENT_SCRAPES)
+        self._wait = wait_seconds
+        self._acquire_override = acquire
+
+    async def acquire(self) -> None:
+        """Ambil satu slot; melempar `TimeoutError` bila sibuk lebih dari batas."""
+        if self._acquire_override is not None:
+            await self._acquire_override(self._wait)
+            return
+        await asyncio.wait_for(self._semaphore.acquire(), timeout=self._wait)
+
+    def release(self) -> None:
+        if self._acquire_override is None:
+            self._semaphore.release()
+
+
+def _format_response(result: BookScrapeResult) -> ScrapeResponse:
     return ScrapeResponse(
         offers={
             slug: {
@@ -87,16 +156,63 @@ def _format_response(result: Any) -> ScrapeResponse:
         failures=result.failures,
     )
 
+
 def _check_token(token: str | None) -> None:
     """Tolak permintaan tanpa token bila `SCRAPER_API_TOKEN` diatur."""
     expected = settings.SCRAPER_API_TOKEN
     if expected and token != expected:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token scraper salah.")
 
+
+class ScrapeApi:
+    """Orkestrasi satu permintaan scrape: token → cache → batas → pipeline."""
+
+    def __init__(
+        self,
+        pipeline: ScrapePipeline,
+        *,
+        cache: ScrapeCache | None = None,
+        gate: ScrapeGate | None = None,
+    ) -> None:
+        self._pipeline = pipeline
+        self._cache = cache or ScrapeCache()
+        self._gate = gate or ScrapeGate()
+
+    async def scrape(self, payload: ScrapeRequest, token: str | None) -> ScrapeResponse:
+        _check_token(token)
+        key = self._cache.key(payload)
+        cached = self._cache.get(key)
+        if cached is not None:
+            logger.info(f"Cache hit untuk '{payload.title}'")
+            return _format_response(cached)
+
+        try:
+            await self._gate.acquire()
+        except TimeoutError:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Server scraper sedang sibuk memproses permintaan lain. Silakan coba sesaat lagi.",
+                headers={"Retry-After": "5"},
+            ) from None
+
+        try:
+            result = await self._pipeline.scrape_book_offers(
+                payload.title, payload.author, keywords=payload.keywords
+            )
+            self._cache.put(key, result)
+            return _format_response(result)
+        finally:
+            self._gate.release()
+
+
+scrape_api = ScrapeApi(ScrapePipeline())
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Penanda hidup untuk Railway healthcheck."""
     return {"status": "ok"}
+
 
 @app.post("/scrape", response_model=ScrapeResponse)
 async def scrape(
@@ -104,36 +220,8 @@ async def scrape(
     x_scraper_token: str | None = Header(default=None),
 ) -> ScrapeResponse:
     """Scrape satu buku di semua marketplace yang didukung."""
-    _check_token(x_scraper_token)
-    key = _cache_key(payload)
-    now = time.monotonic()
-    cached = _CACHE.get(key)
-    if cached is not None:
-        cached_at, cached_result = cached
-        if now - cached_at < CACHE_TTL_SECONDS:
-            logger.info(f"Cache hit untuk '{payload.title}'")
-            return _format_response(cached_result)
+    return await scrape_api.scrape(payload, x_scraper_token)
 
-    try:
-        await asyncio.wait_for(_scrape_slots.acquire(), timeout=1.0)
-    except asyncio.TimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Server scraper sedang sibuk memproses permintaan lain. Silakan coba sesaat lagi.",
-            headers={"Retry-After": "5"},
-        )
-
-    try:
-        result = await scrape_book_offers(payload.title, payload.author, keywords=payload.keywords)
-        _CACHE[key] = (time.monotonic(), result)
-        if len(_CACHE) > 200:
-            current_time = time.monotonic()
-            for k, (ts, _) in list(_CACHE.items()):
-                if current_time - ts >= CACHE_TTL_SECONDS:
-                    _CACHE.pop(k, None)
-        return _format_response(result)
-    finally:
-        _scrape_slots.release()
 
 def run() -> None:
     """Entry point `python -m src.api`."""
@@ -145,6 +233,7 @@ def run() -> None:
         stream=sys.stdout,
     )
     uvicorn.run(app, host="0.0.0.0", port=settings.PORT)
+
 
 if __name__ == "__main__":
     run()
