@@ -33,17 +33,16 @@ Kebijakan, seluruhnya diputuskan backend:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import RewardsSvc, rewards_http
+from app.api.deps import RewardsSvc, rewards_http, service_http
 from app.core.security import UserPayload, require_user
+from app.core.service_error import ServiceError
 from app.db.session import get_db
 from app.schemas.advisor_preferences import AdvisorPreferenceUpdate
 from app.schemas.book_advisor import (
@@ -51,16 +50,15 @@ from app.schemas.book_advisor import (
     AdvisorChatResponse,
     AdvisorFeedbackRequest,
     AdvisorFeedbackResponse,
-    AdvisorOutcome,
     AdvisorSessionRead,
     BookPreferences,
 )
 from app.schemas.common import ApiResponse
 from app.services.advisor.catalog import SqlAdvisorCatalog
+from app.services.advisor.chat_flow import AdvisorChatFlow
 from app.services.advisor.service import BookAdvisorService, build_service
 from app.services.advisor.session import InMemoryAdvisorSessionStore
 from app.services.rewards.errors import RewardsError
-from app.services.rewards.service import RewardsService
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +68,6 @@ router = APIRouter(prefix="/book-advisor", tags=["book-advisor"])
 #: saat restart — cukup untuk demo, bukan pengganti tabel database.
 session_store: InMemoryAdvisorSessionStore = InMemoryAdvisorSessionStore()
 
-#: Kegagalan baca katalog yang bukan bug pemrograman (DB tidak terjangkau).
-CATALOG_UNREACHABLE = (SQLAlchemyError, OSError)
 
 class _NoCatalog:
     """Katalog yang tidak boleh dipakai — untuk endpoint yang tidak membaca buku.
@@ -83,6 +79,7 @@ class _NoCatalog:
 
     async def search(self, *_args, **_kwargs):  # pragma: no cover - jaring pengaman
         raise RuntimeError("Endpoint ini tidak membaca katalog.")
+
 
 def _session_service(db: AsyncSession | None) -> BookAdvisorService:
     """Service untuk satu permintaan; katalog hanya disuntikkan bila ada DB."""
@@ -97,22 +94,7 @@ def _not_found() -> HTTPException:
     )
 
 
-#: Perkiraan backend apakah pesan ini akan memanggil provider AI. Dipakai
-#: hanya untuk memutuskan *perlu menagih*, bukan untuk menghitung biaya.
-#: `False` yang keliru berarti pengguna tidak ditagih (aman baginya); `True`
-#: yang keliru berarti ditagih lalu di-refund karena hasil `unconfigured`.
-def _will_use_model(service: BookAdvisorService) -> bool:
-    return service.ai_enabled
-
 _http = rewards_http
-
-
-def _balance(service: RewardsService, user: UserPayload) -> int | None:
-    """Saldo terbaru; kegagalan baca tidak boleh membatalkan balasan yang sah."""
-    try:
-        return service.get_balance(user)
-    except RewardsError:
-        return None
 
 
 @router.get("/pricing", response_model=ApiResponse[dict])
@@ -122,14 +104,13 @@ async def advisor_pricing(
 ) -> ApiResponse[dict]:
     """Biaya per pesan dan saldo pengguna, untuk ditampilkan sebelum mengirim."""
     try:
-        cost = await asyncio.to_thread(rewards.advisor_message_cost)
-        balance = await asyncio.to_thread(rewards.get_balance, current_user)
+        data = await AdvisorChatFlow(rewards).pricing(current_user)
     except RewardsError as exc:
         raise _http(exc) from exc
     return ApiResponse(
         sukses=True,
         pesan="Biaya pesan advisor berhasil dimuat.",
-        data={"points_cost": cost, "points_balance": balance},
+        data=data,
     )
 
 
@@ -143,86 +124,18 @@ async def chat(
     """Kirim satu pesan; balas pertanyaan lanjutan atau rekomendasi dari katalog.
 
     Validasi Pydantic (pesan kosong) dan auth sudah berjalan di atas — keduanya
-    tidak menyentuh ledger. Urutan selanjutnya: biaya → cek saldo → potong →
-    panggil AI → refund bila provider gagal.
+    tidak menyentuh ledger. Urutan tagihan ada di `AdvisorChatFlow.run`.
     """
-    message_id = payload.message_id or uuid4()
-    service = _session_service(db)
-
-    cost = 0
-    if _will_use_model(service):
-        try:
-            cost = await asyncio.to_thread(rewards.advisor_message_cost)
-        except RewardsError as exc:
-            raise _http(exc) from exc
-        if cost > 0:
-            try:
-                # Reservasi: dipotong sebelum AI dipanggil. Bila saldo kurang,
-                # RPC menolak dan tidak ada yang berubah — provider tidak
-                # pernah dipanggil.
-                await asyncio.to_thread(
-                    rewards.charge_advisor_message,
-                    current_user,
-                    message_id=message_id,
-                    cost=cost,
-                )
-            except RewardsError as exc:
-                raise _http(exc) from exc
-
     try:
-        result = await service.chat(current_user.id, payload)
-    except CATALOG_UNREACHABLE:
-        logger.exception("Katalog buku tidak dapat dibaca saat memproses book advisor")
-        # Poin sudah dipotong tetapi provider tidak pernah dipanggil: kembalikan.
-        await _refund(rewards, current_user, message_id, cost, "catalog_unreachable")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Katalog buku sedang tidak dapat diakses. Coba lagi beberapa saat lagi.",
-        ) from None
-
-    refunded = 0
-    if result.outcome is AdvisorOutcome.PROVIDER_FAILED and cost > 0:
-        refunded = await _refund(rewards, current_user, message_id, cost, "provider_failed")
-    elif result.outcome is AdvisorOutcome.UNCONFIGURED and cost > 0:
-        # Perkiraan `_will_use_model` salah: tidak ada panggilan AI, tidaklah pantas ditagih.
-        refunded = await _refund(rewards, current_user, message_id, cost, "ai_not_invoked")
-
-    data = result.model_copy(
-        update={
-            "message_id": message_id,
-            "points_cost": cost,
-            "points_charged": max(0, cost - refunded),
-            "points_refunded": refunded,
-            "points_balance": await asyncio.to_thread(_balance, rewards, current_user),
-        }
-    )
+        data = await AdvisorChatFlow(rewards).run(
+            current_user, payload, _session_service(db)
+        )
+    except RewardsError as exc:
+        raise _http(exc) from exc
+    except ServiceError as exc:
+        raise service_http(exc) from None
     return ApiResponse(sukses=True, pesan="Pesan berhasil diproses.", data=data)
 
-
-async def _refund(
-    rewards: RewardsService,
-    user: UserPayload,
-    message_id: UUID,
-    charged: int,
-    reason: str,
-) -> int:
-    """Refund idempoten; mengembalikan jumlah poin yang dikembalikan (0 bila gagal)."""
-    if charged <= 0:
-        return 0
-    try:
-        await asyncio.to_thread(
-            rewards.refund_advisor_message,
-            user,
-            message_id=message_id,
-            charged=charged,
-            reason=reason,
-        )
-    except RewardsError:
-        # Refund yang gagal tidak boleh menghapus balasan; ledger tetap
-        # konsisten dan admin dapat menyesuaikan secara manual.
-        logger.exception("Refund pesan advisor %s gagal", message_id)
-        return 0
-    return charged
 
 @router.get("/sessions/{session_id}/messages", response_model=ApiResponse[AdvisorSessionRead])
 async def get_session_messages(

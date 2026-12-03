@@ -16,11 +16,14 @@ from typing import Any
 from app.core.supabase import supabase_admin
 from app.schemas.category import CategoryCreate, CategoryUpdate
 from app.services.base import SupabaseTableService
+from app.services.kontrak_tabel import LayananKategori
+from app.services.repositori_tabel import RepositoriKategori
 
 
-class CategoryService(SupabaseTableService):
+class CategoryService(SupabaseTableService, LayananKategori[CategoryCreate, CategoryUpdate]):
     """Akses tabel `categories`. Mewarisi kerangka CRUD dari `SupabaseTableService`."""
 
+    jenis_repositori = RepositoriKategori
     TABLE = "categories"
 
     # --- Implementasi kontrak abstract -------------------------------
@@ -48,8 +51,7 @@ class CategoryService(SupabaseTableService):
         Memakai `.single()` sehingga PostgREST melempar error ketika barisnya
         kosong — perilaku ini dipertahankan persis seperti sebelumnya.
         """
-        res = self._table().select(self.COLUMNS).eq("id", category_id).single().execute()
-        return res.data
+        return self._repositori.ambil(self.COLUMNS, category_id)
 
     def update(self, category_id: str, payload: CategoryUpdate) -> dict[str, Any]:
         """Perubahan parsial: field yang bernilai `None` tidak ikut dikirim.
@@ -59,8 +61,7 @@ class CategoryService(SupabaseTableService):
         `null` sebagai "jangan ubah".
         """
         update_data = {k: v for k, v in payload.model_dump().items() if v is not None}
-        res = self._table().update(update_data).eq("id", category_id).execute()
-        return res.data[0]
+        return self._repositori.ubah(category_id, update_data)
 
 
 category_service = CategoryService()

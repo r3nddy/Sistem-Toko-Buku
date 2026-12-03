@@ -18,7 +18,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 
-from app.api.deps import PaymentSvc
+from app.api.deps import PaymentSvc, service_http
 from app.core.security import UserPayload, require_admin, require_user
 from app.schemas.common import ApiResponse, PaginatedResponse, PaginationMeta
 from app.schemas.payment import (
@@ -28,7 +28,7 @@ from app.schemas.payment import (
     PaymentStatusView,
     RejectPaymentRequest,
 )
-from app.services.payment_service import PaymentError, http_error
+from app.services.payment_service import PaymentError
 
 router = APIRouter(prefix="/orders", tags=["Pembayaran"])
 admin_router = APIRouter(prefix="/admin/payments", tags=["Pembayaran Admin"])
@@ -45,7 +45,7 @@ async def get_order_payment(
     try:
         data = await asyncio.to_thread(service.get_for_owner, order_id, user.id)
     except PaymentError as exc:
-        raise http_error(exc) from None
+        raise service_http(exc) from None
     return ApiResponse(sukses=True, pesan="Data pembayaran berhasil dimuat.", data=data)
 
 
@@ -57,7 +57,7 @@ async def list_order_proofs(
     try:
         data = await asyncio.to_thread(service.get_for_owner, order_id, user.id)
     except PaymentError as exc:
-        raise http_error(exc) from None
+        raise service_http(exc) from None
     return ApiResponse(
         sukses=True,
         pesan="Riwayat bukti pembayaran berhasil dimuat.",
@@ -84,7 +84,7 @@ async def submit_payment_proof(
             file.content_type,
         )
     except PaymentError as exc:
-        raise http_error(exc) from None
+        raise service_http(exc) from None
     return ApiResponse(
         sukses=True,
         pesan="Bukti pembayaran terkirim. Menunggu verifikasi admin.",
@@ -125,7 +125,7 @@ async def get_payment_detail(
     try:
         data = await asyncio.to_thread(service.get_for_admin, payment_id)
     except PaymentError as exc:
-        raise http_error(exc) from None
+        raise service_http(exc) from None
     return ApiResponse(sukses=True, pesan="Detail pembayaran berhasil dimuat.", data=data)
 
 
@@ -136,7 +136,7 @@ async def approve_payment(
     try:
         data = await asyncio.to_thread(service.approve, payment_id, admin.id)
     except PaymentError as exc:
-        raise http_error(exc) from None
+        raise service_http(exc) from None
     return ApiResponse(sukses=True, pesan="Pembayaran dikonfirmasi.", data=data)
 
 
@@ -150,5 +150,5 @@ async def reject_payment(
             service.reject, payment_id, admin.id, payload.reason
         )
     except PaymentError as exc:
-        raise http_error(exc) from None
+        raise service_http(exc) from None
     return ApiResponse(sukses=True, pesan="Pembayaran ditolak.", data=data)

@@ -19,8 +19,8 @@ konkret, jadi ABC di sini bukan wadah kosong:
 Alasan desain yang perlu disebut saat presentasi: kita **tidak** memaksakan
 seluruh service masuk ke hierarki ini. `OrderService`, `CartService`,
 `DashboardService`, dan `InventoryService` sengaja tetap class mandiri karena
-mereka bukan CRUD satu tabel (lihat komentar modul masing-masing dan
-`app/services/__init__.py`).
+mereka bukan CRUD satu tabel — memaksakannya menuntut `get_all`/`delete` yang
+tidak bermakna (lihat `app/services/__init__.py`).
 
 Kontrak lain di modul ini mengikuti pembagian yang sama:
 
@@ -31,8 +31,11 @@ Kontrak lain di modul ini mengikuti pembagian yang sama:
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any, Protocol
 from uuid import UUID
+
+from app.services.repositori_tabel import RepositoriTabel
 
 
 class SupabaseTableService(ABC):
@@ -51,12 +54,15 @@ class SupabaseTableService(ABC):
     #: Pesan `ValueError` ketika `create` tidak mengembalikan baris apa pun.
     CREATE_FAILED_MESSAGE: str = "Data gagal dibuat."
 
-    def __init__(self) -> None:
+    jenis_repositori: Callable[[Callable[[], Any]], RepositoriTabel]
+
+    def __init__(self, repositori: RepositoriTabel | None = None) -> None:
         # State instance — inilah alasan method di class ini bukan @staticmethod.
         # Disimpan *private* (name-mangled jadi `_SupabaseTableService__table_name`)
         # supaya subclass tidak bisa menimpanya diam-diam dan merusak invariant
         # "satu service = satu tabel".
         self.__table_name = self.TABLE
+        self._repositori = repositori if repositori is not None else self.jenis_repositori(self._table)
 
     @property
     def table_name(self) -> str:
@@ -129,15 +135,15 @@ class SupabaseTableService(ABC):
     def get_all(self) -> list[dict[str, Any]]:
         """Daftar seluruh baris, terurut dan terserialisasi sesuai subclass."""
         column, desc = self._order_clause()
-        res = self._table().select(self.COLUMNS).order(column, desc=desc).execute()
-        return [self._serialize(row) for row in (res.data or [])]
+        rows = self._repositori.daftar(self.COLUMNS, column, desc)
+        return [self._serialize(row) for row in rows]
 
     def create(self, payload: Any) -> dict[str, Any]:
         """Sisipkan satu baris dari payload Pydantic, kembalikan baris terserialisasi."""
-        res = self._table().insert(payload.model_dump(mode="json")).execute()
-        if not res.data:
+        rows = self._repositori.tambah(payload.model_dump(mode="json"))
+        if not rows:
             raise ValueError(self.CREATE_FAILED_MESSAGE)
-        return self._serialize(res.data[0])
+        return self._serialize(rows[0])
 
     def update(self, row_id: str, payload: Any) -> dict[str, Any]:
         """Terapkan perubahan parsial, kembalikan baris baru.
@@ -146,8 +152,7 @@ class SupabaseTableService(ABC):
         menambah validasi — lihat `PromoService.update`.
         """
         changes = payload.model_dump(mode="json", exclude_unset=True)
-        res = self._table().update(changes).eq("id", row_id).execute()
-        return self._serialize(res.data[0])
+        return self._serialize(self._repositori.ubah(row_id, changes))
 
     def delete(self, row_id: str) -> None:
         """Hapus satu baris, setelah menjalankan hook `_before_delete()`.
@@ -156,7 +161,7 @@ class SupabaseTableService(ABC):
         tambahan dititipkan lewat hook — lihat `PromoService._before_delete`.
         """
         self._before_delete(row_id)
-        self._table().delete().eq("id", row_id).execute()
+        self._repositori.hapus(row_id)
 
     # ------------------------------------------------------------------
     # Hook (protected, default no-op) — titik ekstensi tanpa mengubah kerangka.

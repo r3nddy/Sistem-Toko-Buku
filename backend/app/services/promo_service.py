@@ -17,7 +17,10 @@ from typing import Any
 from app.core.clock import store_today
 from app.core.supabase import supabase_admin
 from app.schemas.promo import PromoCreate, PromoUpdate
+from app.services.kesalahan_katalog import KesalahanKatalog, PromoNotFound
 from app.services.base import SupabaseTableService
+from app.services.kontrak_tabel import LayananTabel
+from app.services.repositori_tabel import RepositoriPromo
 
 # Kolom yang dibaca/ditulis. PostgREST mengembalikan kolom numeric sebagai
 # string, sehingga `PromoView` mengubahnya kembali menjadi float.
@@ -28,10 +31,6 @@ _COLUMNS = (
 
 #: Kolom numeric yang harus diubah dari string PostgREST menjadi float.
 _NUMERIC_FIELDS = ("discount_value", "min_purchase", "max_discount")
-
-
-class PromoNotFound(ValueError):
-    """Promo tidak ada. Dipetakan ke 404, bukan 400, oleh layer API."""
 
 
 class PromoView:
@@ -82,9 +81,10 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     return PromoView(row).to_dict()
 
 
-class PromoService(SupabaseTableService):
+class PromoService(SupabaseTableService, LayananTabel[PromoCreate, PromoUpdate]):
     """Akses tabel `promos`. Mewarisi kerangka CRUD dari `SupabaseTableService`."""
 
+    jenis_repositori = RepositoriPromo
     TABLE = "promos"
     COLUMNS = _COLUMNS
     CREATE_FAILED_MESSAGE = "Promo gagal dibuat."
@@ -114,9 +114,8 @@ class PromoService(SupabaseTableService):
         Berbeda dari kategori: di sini baris kosong **bukan** error, melainkan
         mengembalikan `None`. Itulah sebabnya method ini abstract di induk.
         """
-        res = self._table().select(self.COLUMNS).eq("id", promo_id).execute()
-        rows = res.data or []
-        return self._serialize(rows[0]) if rows else None
+        row = self._repositori.ambil(self.COLUMNS, promo_id)
+        return self._serialize(row) if row is not None else None
 
     # --- Override + super() -------------------------------------------
 
@@ -139,7 +138,7 @@ class PromoService(SupabaseTableService):
         start = changes.get("start_date", current["start_date"])
         end = changes.get("end_date", current["end_date"])
         if str(end) < str(start):
-            raise ValueError("Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.")
+            raise KesalahanKatalog("Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.")
 
         return super().update(promo_id, payload)
 

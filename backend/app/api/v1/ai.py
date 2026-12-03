@@ -19,21 +19,21 @@ import asyncio
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import RewardsSvc, rewards_http
-from app.api.v1.books import load_book_for_read
 from app.core.security import UserPayload, require_user
 from app.db.session import get_db
-from app.schemas.ai_review import AIReviewResponse, SpoilerLevel
+from app.schemas.ai_review import SpoilerLevel
 from app.schemas.common import ApiResponse
 from app.schemas.rewards import (
     AIReviewGenerateRequest,
     AIReviewGenerationRead,
     AIReviewSummary,
 )
-from app.services.ai_review_service import generate_ai_book_review
+from app.services.ai_review_service import generate_review_sync
+from app.services.book_service import BookNotFound, BookReadService, RestBookRepository
 from app.services.rewards.errors import RewardsError
 from app.services.rewards.service import RewardsService
 
@@ -45,23 +45,8 @@ Db = Annotated[AsyncSession, Depends(get_db)]
 _http = rewards_http
 
 
-def _generator(book: dict, spoiler_level: SpoilerLevel) -> AIReviewResponse:
-    """Adapter sinkron ke generator async milik `ai_review_service`.
-
-    `RewardsService` memanggil generator di thread terpisah (`asyncio.to_thread`)
-    dan memakai signature `(book=..., spoiler_level=...)`; di sini coroutine
-    async milik modul AI dijalankan dengan loop baru di thread itu.
-    """
-    return asyncio.run(
-        generate_ai_book_review(
-            book_id=str(book["id"]),
-            title=book.get("title") or "Buku",
-            author=book.get("author") or "Penulis",
-            description=book.get("description") or "",
-            isbn=book.get("isbn") or "",
-            spoiler_level=spoiler_level,
-        )
-    )
+#: Adapter sinkron dari service AI (dijalankan di thread terpisah).
+_generator = generate_review_sync
 
 
 def _run_generation(
@@ -96,7 +81,12 @@ async def generate_review(
     db: Db,
 ) -> ApiResponse[AIReviewGenerationRead]:
     """Buat (atau ambil ulang) ulasan AI untuk satu buku."""
-    book = await load_book_for_read(book_id, db)
+    try:
+        book = await BookReadService(db, RestBookRepository()).get(book_id)
+    except BookNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan."
+        ) from None
     try:
         generation, reused = await asyncio.to_thread(
             _run_generation,

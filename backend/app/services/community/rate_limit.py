@@ -1,7 +1,7 @@
 """Pembatas laju pengiriman pesan — in-memory, per proses.
 
-Sama seperti `_FULL_ATTEMPT_COOLDOWN` di marketplace dan `_LAST_FORCE_REFRESH`:
-cukup untuk melindungi satu proses dari kiriman beruntun (klien macet yang
+Sama seperti `FullAttemptCooldown` di marketplace dan `CooldownGuard` di layer
+API: cukup untuk melindungi satu proses dari kiriman beruntun (klien macet yang
 me-retry terus, atau tombol yang ditekan berulang). Ini **bukan** pembatas
 terdistribusi — bila backend dijalankan lebih dari satu worker, batas efektif
 menjadi N × batas.

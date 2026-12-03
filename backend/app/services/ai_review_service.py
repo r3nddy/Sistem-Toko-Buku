@@ -1,18 +1,30 @@
 """Ulasan buku bertenaga AI dengan kontrol tingkat spoiler.
 
-Alur `generate_ai_book_review`:
+Bentuknya OOP karena ada **dua variasi implementasi** yang nyata, bukan karena
+ingin membuat class:
 
-1. Kembalikan hasil dari cache in-memory bila ada (kunci `book_id:spoiler_level`).
-2. Bila `OPENROUTER_API_KEY` tersedia, panggil OpenRouter (model Qwen).
-3. Bila tidak ada kunci atau panggilan gagal, susun ulasan dari template aturan
-   (`_generate_rule_based_review`) supaya endpoint tetap memberi hasil.
+- `OpenRouterReviewProvider` — memanggil model Qwen lewat OpenRouter.
+- `RuleBasedReviewProvider` — menyusun ulasan dari template aturan.
 
-Cache bersifat per-proses dan tidak dibatasi ukuran; cukup untuk demo lokal.
+Keduanya memenuhi kontrak `ReviewProvider` yang sama. `AiReviewService` hanya
+tahu kontrak itu, jadi menambah provider baru (mis. Gemini) cukup menambah satu
+class dan mendaftarkannya di `build_review_service()` — tidak ada `if provider
+== ...` yang harus diubah (OCP). Cache juga kontrak (`ReviewCache`), sehingga
+pengujian bisa menyuntikkan cache palsu.
+
+`generate_ai_book_review` dipertahankan sebagai pembungkus tipis: signature lama
+tetap berlaku untuk `app/api/v1/ai.py` dan `app/api/v1/books.py`.
 """
 
+from __future__ import annotations
+
+import asyncio
 import json
 import logging
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Protocol
 
 import httpx
 
@@ -21,8 +33,137 @@ from app.schemas.ai_review import AIReviewResponse, SpoilerLevel
 
 logger = logging.getLogger(__name__)
 
-# In-memory cache for generated reviews: key = f"{book_id}:{spoiler_level}"
-_review_cache: dict[str, AIReviewResponse] = {}
+
+@dataclass(frozen=True)
+class ReviewRequest:
+    """Seluruh data yang dibutuhkan satu provider untuk menyusun ulasan."""
+
+    book_id: str
+    title: str
+    author: str
+    description: str
+    isbn: str
+    spoiler_level: SpoilerLevel
+
+    @property
+    def cache_key(self) -> str:
+        return f"{self.book_id}:{self.spoiler_level.value}"
+
+
+class ReviewCache(Protocol):
+    """Kontrak cache ulasan; nilai yang dikembalikan bertanda `cached=True`."""
+
+    def get(self, key: str) -> AIReviewResponse | None: ...
+
+    def put(self, key: str, review: AIReviewResponse) -> None: ...
+
+
+class InMemoryReviewCache:
+    """Cache dict per-proses. Salinan dikembalikan agar pemanggil tidak bisa
+    mengubah isi cache lewat objek yang diterimanya."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, AIReviewResponse] = {}
+
+    def get(self, key: str) -> AIReviewResponse | None:
+        stored = self._items.get(key)
+        if stored is None:
+            return None
+        cached = stored.model_copy()
+        cached.cached = True
+        return cached
+
+    def put(self, key: str, review: AIReviewResponse) -> None:
+        # Salinan disimpan, bukan objek yang dikembalikan ke pemanggil: tanpa
+        # ini, pemanggil pertama bisa mengubah isi cache diam-diam.
+        self._items[key] = review.model_copy()
+
+
+class ReviewProvider(Protocol):
+    """Satu sumber ulasan. `None` berarti "provider ini tidak bisa melayani",
+    sehingga service mencoba provider berikutnya."""
+
+    name: str
+
+    async def generate(self, request: ReviewRequest) -> AIReviewResponse | None: ...
+
+
+class RuleBasedReviewProvider:
+    """Fallback tanpa jaringan: ulasan terstruktur dari template aturan."""
+
+    name = "rule_based"
+
+    async def generate(self, request: ReviewRequest) -> AIReviewResponse:
+        return _generate_rule_based_review(
+            book_id=request.book_id,
+            title=request.title,
+            author=request.author,
+            description=request.description,
+            isbn=request.isbn,
+            spoiler_level=request.spoiler_level,
+        )
+
+
+class OpenRouterReviewProvider:
+    """Provider OpenRouter (model Qwen). `None` bila kunci kosong atau gagal."""
+
+    name = "openrouter"
+
+    def __init__(self, *, api_key: str, model: str) -> None:
+        self._api_key = api_key
+        self._model = model
+
+    async def generate(self, request: ReviewRequest) -> AIReviewResponse | None:
+        return await _call_openrouter_qwen(
+            book_id=request.book_id,
+            title=request.title,
+            author=request.author,
+            description=request.description,
+            isbn=request.isbn,
+            spoiler_level=request.spoiler_level,
+            api_key=self._api_key,
+            model_name=self._model,
+        )
+
+
+class AiReviewService:
+    """Urutan provider + cache; tidak tahu detail provider mana pun."""
+
+    def __init__(self, cache: ReviewCache, providers: Sequence[ReviewProvider]) -> None:
+        self._cache = cache
+        self._providers = tuple(providers)
+
+    async def generate(self, request: ReviewRequest) -> AIReviewResponse:
+        cached = self._cache.get(request.cache_key)
+        if cached is not None:
+            return cached
+
+        for provider in self._providers:
+            review = await provider.generate(request)
+            if review is not None:
+                self._cache.put(request.cache_key, review)
+                return review
+
+        # Rule-based selalu tersedia sebagai provider terakhir, jadi baris ini
+        # hanya tercapai bila daftar provider disusun salah.
+        raise RuntimeError("Tidak ada provider ulasan AI yang menghasilkan ulasan.")
+
+
+_CACHE = InMemoryReviewCache()
+
+
+def build_review_service() -> AiReviewService:
+    """Susun provider sesuai konfigurasi. Titik ekstensi untuk provider baru."""
+    providers: list[ReviewProvider] = []
+    api_key = os.getenv("OPENROUTER_API_KEY", settings.OPENROUTER_API_KEY)
+    if api_key:
+        model = (
+            os.getenv("OPENROUTER_MODEL", settings.OPENROUTER_MODEL)
+            or "nvidia/nemotron-3-ultra-550b-a55b:free"
+        )
+        providers.append(OpenRouterReviewProvider(api_key=api_key, model=model))
+    providers.append(RuleBasedReviewProvider())
+    return AiReviewService(_CACHE, providers)
 
 
 def _generate_rule_based_review(
@@ -43,7 +184,7 @@ def _generate_rule_based_review(
         overview = (
             f"'{title}' merupakan karya dari {author} yang menawarkan pengalaman membaca memikat. "
             f"Buku ini berfokus pada tema eksplorasi naratif yang kaya dengan latar belakang cerita yang kuat. "
-            f"Tanpa mengungkap alur cerita, buku ini membangun rasa ingin tahu pembaca sejak bab awal."
+            "Tanpa mengungkap alur cerita, buku ini membangun rasa ingin tahu pembaca sejak bab awal."
         )
         writing_style = (
             f"Gaya penulisan {author} terasa mengalir dan terstruktur dengan rapi. "
@@ -189,13 +330,12 @@ async def _call_openrouter_qwen(
     isbn: str,
     spoiler_level: SpoilerLevel,
     api_key: str,
+    model_name: str,
 ) -> AIReviewResponse | None:
     """
     Memanggil API OpenRouter menggunakan model Qwen (Gratis)
     Model: nvidia/nemotron-3-ultra-550b-a55b:free atau qwen/qwen-2-7b-instruct:free
     """
-    model_name = os.getenv("OPENROUTER_MODEL", settings.OPENROUTER_MODEL) or "nvidia/nemotron-3-ultra-550b-a55b:free"
-
     system_prompt = (
         "Anda adalah seorang pengulas buku profesional berbahasa Indonesia. "
         "Tugas Anda adalah membuat ulasan buku yang terstruktur, elegan, mendalam, dan akurat berdasarkan informasi buku yang diberikan.\n\n"
@@ -288,43 +428,37 @@ async def generate_ai_book_review(
     isbn: str,
     spoiler_level: SpoilerLevel,
 ) -> AIReviewResponse:
-    """
-    Generate or retrieve cached AI Review for a book with specific spoiler level.
-    Integrates OpenRouter Qwen Free model API.
-    """
-    cache_key = f"{book_id}:{spoiler_level.value}"
-
-    if cache_key in _review_cache:
-        cached_item = _review_cache[cache_key].model_copy()
-        cached_item.cached = True
-        return cached_item
-
-    # 1. Cek OpenRouter API Key
-    openrouter_key = os.getenv("OPENROUTER_API_KEY", settings.OPENROUTER_API_KEY)
-    if openrouter_key:
-        qwen_review = await _call_openrouter_qwen(
+    """Bungkus kompatibel: susun service sesuai konfigurasi lalu jalankan."""
+    return await build_review_service().generate(
+        ReviewRequest(
             book_id=book_id,
             title=title,
             author=author,
             description=description,
             isbn=isbn,
             spoiler_level=spoiler_level,
-            api_key=openrouter_key,
         )
-        if qwen_review:
-            _review_cache[cache_key] = qwen_review
-            return qwen_review
-
-    # 2. High-quality Rule Engine (Fallback)
-    review = _generate_rule_based_review(
-        book_id=book_id,
-        title=title,
-        author=author,
-        description=description,
-        isbn=isbn,
-        spoiler_level=spoiler_level,
     )
 
-    # Save to Cache
-    _review_cache[cache_key] = review
-    return review
+
+def generate_review_sync(book: dict, spoiler_level: SpoilerLevel) -> AIReviewResponse:
+    """Adapter **sinkron** untuk pemanggil yang berjalan di thread terpisah.
+
+    `RewardsService.generate_ai_review` memanggil generator di
+    `asyncio.to_thread` dengan signature `(book=..., spoiler_level=...)`; di
+    thread itu belum ada event loop, jadi coroutine dijalankan dengan loop baru.
+
+    Dulu fungsi ini hidup di router `app/api/v1/ai.py`, sehingga router lain
+    (`books.py`) harus mengimpornya secara lokal untuk menghindari impor
+    melingkar. Sekarang kedua router bergantung pada service ini saja.
+    """
+    return asyncio.run(
+        generate_ai_book_review(
+            book_id=str(book["id"]),
+            title=book.get("title") or "Buku",
+            author=book.get("author") or "Penulis",
+            description=book.get("description") or "",
+            isbn=book.get("isbn") or "",
+            spoiler_level=spoiler_level,
+        )
+    )

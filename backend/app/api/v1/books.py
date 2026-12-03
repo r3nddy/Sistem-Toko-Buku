@@ -28,7 +28,6 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import RewardsSvc, rewards_http
@@ -42,10 +41,12 @@ from app.models import Book
 from app.schemas.ai_review import AIReviewRequest, AIReviewResponse, SpoilerLevel
 from app.schemas.book import BookCreate, BookPage, BookRead, BookUpdate
 from app.schemas.rewards import AIReviewGenerationRead
-from app.services.ai_review_service import generate_ai_book_review
+from app.services.ai_review_service import generate_ai_book_review, generate_review_sync
 from app.services.book_service import (
+    DB_UNREACHABLE,
     BookIsbnConflict,
     BookNotFound,
+    BookReadService,
     BookWriteService,
     OrmBookRepository,
     RestBookRepository,
@@ -58,12 +59,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/books", tags=["books"])
 
-# Kegagalan yang menandakan database tidak terjangkau, bukan bug pemrograman.
-# `OSError` wajib ikut: asyncpg melempar `socket.gaierror` mentah saat nama host
-# tidak bisa di-resolve, dan itu tidak diturunkan dari `SQLAlchemyError`.
-DB_UNREACHABLE = (SQLAlchemyError, OSError)
-
-
 def _fetch_book_from_rest(book_id: UUID) -> dict[str, Any] | None:
     """Baca satu buku lewat PostgREST. `None` bila barisnya tidak ada."""
     return RestBookRepository().get(book_id)
@@ -75,26 +70,37 @@ def _list_books_from_rest(page: int, page_size: int, q: str | None) -> BookPage:
     return BookPage(items=items, total=total, page=page, page_size=page_size)
 
 
+class _RestBooks:
+    """Adaptor jalur cadangan PostgREST untuk `BookReadService`.
+
+    Mendelegasikan ke fungsi level modul di atas supaya titik ganti jalur
+    cadangan (dan patch pada pengujian) tetap satu tempat.
+    """
+
+    def get(self, book_id: UUID) -> dict[str, Any] | None:
+        return _fetch_book_from_rest(book_id)
+
+    def list_page(self, page: int, page_size: int, q: str | None) -> tuple[Any, int]:
+        page_result = _list_books_from_rest(page, page_size, q)
+        return page_result.items, page_result.total
+
+
 async def load_book_for_read(book_id: UUID, db: AsyncSession) -> dict[str, Any]:
     """Ambil satu buku sebagai dict untuk respons baca; 404 bila tidak ada.
 
-    Urutan: SQLAlchemy dulu, lalu PostgREST. Fallback hanya untuk kegagalan
-    lapisan database (`SQLAlchemyError` dan `OSError`), bukan untuk semua
-    exception — supaya bug pemrograman tetap terlihat, tidak diam-diam tersamar
-    sebagai "buku tidak ada".
+    Aturan urutan jalur (ORM dulu, PostgREST sebagai cadangan, hanya untuk
+    kegagalan konektivitas) ada di `BookReadService`; router menerjemahkan
+    error domain menjadi HTTP.
+
+    Pembaca cadangan disusun dari fungsi level modul (`_fetch_book_from_rest`)
+    supaya titik ganti jalur — dan patch pada pengujian — tetap satu tempat.
     """
     try:
-        book = await OrmBookRepository(db).get(book_id)
-    except DB_UNREACHABLE:
-        logger.warning("Koneksi SQLAlchemy gagal saat membaca buku %s; memakai PostgREST.", book_id)
-    else:
-        if book is not None:
-            return book
-
-    row = _fetch_book_from_rest(book_id)
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan.")
-    return row
+        return await BookReadService(db, _RestBooks()).get(book_id)
+    except BookNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan."
+        ) from None
 
 
 def get_book_writer(db: Annotated[AsyncSession, Depends(get_db)]) -> BookWriteService:
@@ -249,14 +255,10 @@ def _ai_alias_run(
     book: dict[str, Any],
     level: SpoilerLevel,
 ) -> tuple[AIReviewGenerationRead, bool]:
-    # Impor lokal: `app.api.v1.ai` sendiri mengimpor `load_book_for_read` dari
-    # modul ini, jadi impor di level modul akan melingkar.
-    from app.api.v1.ai import _generator
-
     return rewards.generate_ai_review(
         user,
         book_id=book_id,
         spoiler_level=level,
         book=book,
-        generator=_generator,
+        generator=generate_review_sync,
     )

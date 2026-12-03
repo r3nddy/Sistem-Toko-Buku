@@ -33,11 +33,12 @@ kegagalan koneksi: pemilihan jalur cadangan adalah keputusan pemanggil, sehingga
 bug pemrograman tidak diam-diam tersamar sebagai "database mati".
 """
 
+import logging
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.supabase import supabase_admin
@@ -46,6 +47,13 @@ from app.schemas.book import BookCreate, BookUpdate
 from app.services.base import BookRepository
 from app.services.marketplace.seeding import build_default_source_rows
 from app.services.marketplace_repository import OrmMarketplaceSourceRepository
+
+logger = logging.getLogger(__name__)
+
+#: Kegagalan yang menandakan database tidak terjangkau, bukan bug pemrograman.
+#: `OSError` wajib ikut: asyncpg melempar `socket.gaierror` mentah saat nama host
+#: tidak bisa di-resolve, dan itu tidak diturunkan dari `SQLAlchemyError`.
+DB_UNREACHABLE = (SQLAlchemyError, OSError)
 
 # Kolom `books` yang dibutuhkan `BookRead`; dipakai jalur baca PostgREST.
 _BOOK_COLUMNS = "id, title, author, isbn, description, price, stock, cover_url, created_at, updated_at"
@@ -118,18 +126,30 @@ class OrmBookRepository(BookRepository):  # memenuhi `BookReader`
 
 
 class RestBookRepository(BookRepository):  # memenuhi `BookFallbackReader`
-    """Jalur baca PostgREST Supabase. Sinkron, mengikuti klien `supabase`."""
+    """Jalur baca PostgREST Supabase. Sinkron, mengikuti klien `supabase`.
+
+    Klien dapat disuntikkan lewat konstruktor (DIP). Tanpa itu, `supabase_admin`
+    dibaca **saat dipanggil** dari modul ini — pengujian lama yang mem-patch
+    `app.services.book_service.supabase_admin` tetap berlaku.
+    """
+
+    def __init__(self, client: Any | None = None) -> None:
+        self._client_override = client
+
+    @property
+    def _client(self) -> Any:
+        return self._client_override or supabase_admin
 
     def get(self, book_id: UUID) -> dict[str, Any] | None:
         """Satu buku sebagai dict; `None` bila barisnya tidak ada."""
-        res = supabase_admin.table("books").select(_BOOK_COLUMNS).eq("id", str(book_id)).execute()
+        res = self._client.table("books").select(_BOOK_COLUMNS).eq("id", str(book_id)).execute()
         rows = res.data or []
         return rows[0] if rows else None
 
     def list_page(self, page: int, page_size: int, q: str | None) -> tuple[list[dict[str, Any]], int]:
         """Satu halaman buku (dict) beserta total baris untuk paginasi."""
         offset = (page - 1) * page_size
-        sb_query = supabase_admin.table("books").select("*", count="exact")
+        sb_query = self._client.table("books").select("*", count="exact")
         term = self._search_term(q)
         if term is not None:
             sb_query = sb_query.or_(f"title.ilike.%{term}%,author.ilike.%{term}%,isbn.ilike.%{term}%")
@@ -235,3 +255,57 @@ class BookWriteService:
         book = await self.get_model(book_id)
         await self._db.delete(book)
         await self._db.commit()
+
+
+
+# ---------------------------------------------------------------------------
+# Orkestrasi baca: SQLAlchemy dulu, PostgREST sebagai cadangan
+# ---------------------------------------------------------------------------
+
+class BookReadService:
+    """Baca katalog dengan urutan fallback: ORM → PostgREST.
+
+    Sebelumnya orkestrasi ini tinggal di router `app/api/v1/books.py`, sehingga
+    router lain (`ai`, `marketplaces`) harus mengimpor helper dari router lain.
+    Sekarang aturannya di sini; router hanya menerjemahkan `BookNotFound` ke 404.
+
+    `rest` adalah objek apa pun yang punya `get(book_id)` dan
+    `list_page(page, page_size, q)` — pada produksi `RestBookRepository`.
+    Disuntikkan (DIP) supaya pengujian bisa memberi pembaca palsu.
+    """
+
+    def __init__(self, db: AsyncSession, rest: Any) -> None:
+        self._db = db
+        self._rest = rest
+
+    async def get(self, book_id: UUID) -> dict[str, Any]:
+        """Satu buku sebagai dict; `BookNotFound` bila tidak ada di jalur mana pun."""
+        try:
+            book = await OrmBookRepository(self._db).get(book_id)
+        except DB_UNREACHABLE:
+            logger.warning(
+                "Koneksi SQLAlchemy gagal saat membaca buku %s; memakai PostgREST.",
+                book_id,
+            )
+        else:
+            if book is not None:
+                return book
+
+        row = self._rest.get(book_id)
+        if row is None:
+            raise BookNotFound(f"Buku dengan ID {book_id} tidak ditemukan.")
+        return row
+
+    async def list_page(
+        self, *, page: int, page_size: int, q: str | None
+    ) -> tuple[Any, int]:
+        """Satu halaman buku; jatuh ke PostgREST bila ORM tidak terjangkau."""
+        try:
+            return await OrmBookRepository(self._db).list_page(
+                page=page, page_size=page_size, q=q
+            )
+        except DB_UNREACHABLE:
+            logger.warning(
+                "Koneksi SQLAlchemy gagal saat mendaftar buku; memakai PostgREST."
+            )
+            return self._rest.list_page(page=page, page_size=page_size, q=q)
