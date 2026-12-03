@@ -6,14 +6,13 @@ tersedia (`OrderService.create` menolak `promo_code`).
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 
 from app.api.deps import PromoSvc
-from app.core.errors import SERVICE_ERRORS
+from app.services.kesalahan_katalog import operasi_katalog
 from app.core.security import UserPayload, require_admin
 from app.schemas.common import ApiResponse
 from app.schemas.promo import PromoCreate, PromoResponse, PromoUpdate
-from app.services.promo_service import PromoNotFound
 
 router = APIRouter(prefix="/promos", tags=["Promo"])
 
@@ -37,13 +36,8 @@ async def create_promo(
     current_user: Annotated[UserPayload, Depends(require_admin)],
     service: PromoSvc,
 ):
-    try:
+    with operasi_katalog("Gagal membuat promo"):
         promo = service.create(payload)
-    except SERVICE_ERRORS as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Gagal membuat promo: {exc}",
-        )
     return ApiResponse(sukses=True, pesan="Promo berhasil dibuat.", data=promo)
 
 
@@ -54,18 +48,8 @@ async def update_promo(
     current_user: Annotated[UserPayload, Depends(require_admin)],
     service: PromoSvc,
 ):
-    try:
+    with operasi_katalog("Gagal memperbarui promo", validasi_langsung=True):
         promo = service.update(promo_id, payload)
-    except PromoNotFound as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-    except ValueError as exc:
-        # Rentang tanggal tidak valid setelah patch.
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    except SERVICE_ERRORS as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Gagal memperbarui promo: {exc}",
-        )
     return ApiResponse(sukses=True, pesan="Promo berhasil diperbarui.", data=promo)
 
 
@@ -75,13 +59,6 @@ async def delete_promo(
     current_user: Annotated[UserPayload, Depends(require_admin)],
     service: PromoSvc,
 ):
-    try:
+    with operasi_katalog("Gagal menghapus promo"):
         service.delete(promo_id)
-    except PromoNotFound as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-    except SERVICE_ERRORS as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Gagal menghapus promo: {exc}",
-        )
     return ApiResponse(sukses=True, pesan="Promo berhasil dihapus.", data={"id": promo_id})

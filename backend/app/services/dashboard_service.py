@@ -7,9 +7,9 @@ nyata; tidak ada angka contoh yang disajikan sebagai laporan.
 
 Service ini mewarisi `ReportService` (`app/services/base.py`), yang memusatkan
 satu aturan lintas-laporan: pesanan berstatus `cancelled` tidak pernah dihitung
-sebagai penjualan. Method publiknya sengaja tetap `@staticmethod` karena
-laporan tidak menyimpan state — yang diwarisi adalah **kontrak dan aturan**,
-bukan state.
+sebagai penjualan. Method publiknya *instance method* karena memakai klien
+instance (`_client`), sehingga pengujian dapat menyuntikkan klien palsu lewat
+konstruktor.
 """
 
 from datetime import date, timedelta

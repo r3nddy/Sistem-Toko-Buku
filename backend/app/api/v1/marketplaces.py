@@ -21,13 +21,12 @@ kebijakan database — seluruh pemeriksaan peran ada di dependency FastAPI di si
 
 from __future__ import annotations
 
-import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.books import DB_UNREACHABLE, load_book_for_read
+from app.core.cooldown import CooldownGuard
 from app.core.security import UserPayload, require_admin, require_user
 from app.db.session import get_db
 from app.schemas.common import ApiResponse
@@ -38,7 +37,13 @@ from app.schemas.marketplace import (
     MarketplaceSourceRead,
     MarketplaceSourceUpdate,
 )
-from app.services.book_service import OrmBookRepository
+from app.services.book_service import (
+    DB_UNREACHABLE,
+    BookNotFound,
+    BookReadService,
+    OrmBookRepository,
+    RestBookRepository,
+)
 from app.services.marketplace.registry import marketplace_label, supported_marketplaces
 from app.services.marketplace.seeding import build_default_source_rows
 from app.services.marketplace.service import MarketplaceComparisonService, build_service
@@ -58,7 +63,7 @@ FORCE_REFRESH_COOLDOWN_SECONDS = 60
 #: Waktu pengambilan paksa terakhir per buku. In-memory dan per-proses, sama
 #: seperti cache ulasan AI (`app/services/ai_review_service.py`): cukup untuk
 #: pemakaian satu proses, dan tidak berpura-pura jadi rate limiter terdistribusi.
-_LAST_FORCE_REFRESH: dict[str, float] = {}
+_force_refresh_guard = CooldownGuard(FORCE_REFRESH_COOLDOWN_SECONDS)
 
 
 def comparison_service(db: Annotated[AsyncSession, Depends(get_db)]) -> MarketplaceComparisonService:
@@ -75,10 +80,8 @@ def comparison_service(db: Annotated[AsyncSession, Depends(get_db)]) -> Marketpl
 
 def _guard_force_refresh(book_id: str) -> None:
     """Tolak pengambilan paksa yang terlalu sering untuk buku yang sama."""
-    now = time.monotonic()
-    last = _LAST_FORCE_REFRESH.get(book_id)
-    if last is not None and now - last < FORCE_REFRESH_COOLDOWN_SECONDS:
-        remaining = int(FORCE_REFRESH_COOLDOWN_SECONDS - (now - last)) + 1
+    remaining = _force_refresh_guard.remaining(book_id)
+    if remaining:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
@@ -86,7 +89,7 @@ def _guard_force_refresh(book_id: str) -> None:
                 f"Coba lagi dalam {remaining} detik."
             ),
         )
-    _LAST_FORCE_REFRESH[book_id] = now
+    _force_refresh_guard.touch(book_id)
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +116,12 @@ async def compare_marketplace_prices(
     if refresh:
         _guard_force_refresh(book_id)
 
-    book = await load_book_for_read(book_id, db)
+    try:
+        book = await BookReadService(db, RestBookRepository()).get(book_id)
+    except BookNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Buku tidak ditemukan."
+        ) from None
     compared = await service.compare_book(book, force_refresh=refresh)
     await db.commit()
 

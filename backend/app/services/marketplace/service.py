@@ -68,10 +68,53 @@ SCRAPE_TIMEOUT_SECONDS = 25.0
 #: itu pulih sendiri walau admin tidak melakukan apa pun.
 FULL_ATTEMPT_BACKOFF = timedelta(minutes=10)
 
-#: Pantangan per buku: ``book_id -> {"until": datetime, "signature": str}``.
-#: In-memory dan per-proses, seperti `_LAST_FORCE_REFRESH` di layer API: cukup
-#: untuk pemakaian satu proses, dan tidak berpura-pura jadi cache terdistribusi.
-_FULL_ATTEMPT_COOLDOWN: dict[str, tuple[datetime, tuple[str, ...]]] = {}
+class FullAttemptCooldown:
+    """Pantangan sementara per buku setelah satu putaran scraping gagal total.
+
+    State-nya in-memory dan per-proses (sama seperti `CooldownGuard` di layer
+    API): cukup untuk pemakaian satu proses, dan tidak berpura-pura jadi cache
+    terdistribusi. Dijadikan objek agar service tidak menyentuh global yang
+    tersembunyi — pengujian dapat menyuntikkan instance sendiri.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[datetime, tuple[str, ...]]] = {}
+
+    def clear(self) -> None:
+        """Lupakan seluruh pantangan (dipakai pengujian)."""
+        self._entries.clear()
+
+    def remaining_minutes(
+        self, book_id: UUID, sources: list[Any], now: datetime
+    ) -> int | None:
+        """Sisa menit pantangan, atau `None` bila tidak sedang berlaku.
+
+        Pantangan dilewati begitu daftar marketplace yang diminta berubah
+        (admin menambah/menghapus sumber) atau waktunya habis, sehingga buku
+        yang sebelumnya gagal tetap bisa pulih tanpa intervensi.
+        """
+        key = str(book_id)
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        until, signature = entry
+        current = tuple(sorted(source.marketplace for source in sources))
+        if now >= until or signature != current:
+            self._entries.pop(key, None)
+            return None
+        return int((until - now).total_seconds() / 60) + 1
+
+    def mark(self, book_id: UUID, sources: list[Any], now: datetime) -> None:
+        """Catat putaran yang gagal total agar tidak diulang segera."""
+        self._entries[str(book_id)] = (
+            now + FULL_ATTEMPT_BACKOFF,
+            tuple(sorted(source.marketplace for source in sources)),
+        )
+
+
+#: Instance proses tunggal; dapat diganti per service lewat konstruktor.
+_FULL_ATTEMPT_COOLDOWN = FullAttemptCooldown()
+
 
 def _utcnow() -> datetime:
     """Waktu sekarang UTC, timezone-aware — sama bentuknya dengan kolom `timestamptz`."""
@@ -113,6 +156,7 @@ class MarketplaceComparisonService:
         client_factory: Callable[[], httpx.AsyncClient] = build_client,
         scraper_client: ScraperServiceClient | None = None,
         validation_engine: PriceValidationEngine | None = None,
+        cooldown: FullAttemptCooldown | None = None,
     ) -> None:
         self._sources = source_repo
         self._prices = price_repo
@@ -121,6 +165,7 @@ class MarketplaceComparisonService:
         self._client_factory = client_factory
         self._scraper = scraper_client if scraper_client is not None else ScraperServiceClient()
         self._validator = validation_engine if validation_engine is not None else PriceValidationEngine()
+        self._cooldown = cooldown if cooldown is not None else _FULL_ATTEMPT_COOLDOWN
         # Dibaca per instance supaya pengujian bisa memperpendeknya tanpa menunggu
         # 25 detik sungguhan.
         self._scrape_timeout = SCRAPE_TIMEOUT_SECONDS
@@ -331,18 +376,9 @@ class MarketplaceComparisonService:
         (admin menambah/menghapus sumber) atau waktu habis, sehingga buku yang
         sebelumnya gagal tetap bisa pulih tanpa intervensi.
         """
-        key = str(book_id)
-        entry = _FULL_ATTEMPT_COOLDOWN.get(key)
-        if entry is None:
+        remaining = self._cooldown.remaining_minutes(book_id, sources, self._clock())
+        if remaining is None:
             return sources, []
-        until, signature = entry
-        now = self._clock()
-        current = tuple(sorted(source.marketplace for source in sources))
-        if now >= until or signature != current:
-            _FULL_ATTEMPT_COOLDOWN.pop(key, None)
-            return sources, []
-
-        remaining = int((until - now).total_seconds() / 60) + 1
         return [], [
             (
                 "Pencarian harga marketplace baru saja gagal seluruhnya; "
@@ -352,10 +388,7 @@ class MarketplaceComparisonService:
 
     def _mark_full_attempt(self, book_id: UUID, sources: list[Any]) -> None:
         """Catat putaran yang gagal total agar tidak diulang segera."""
-        _FULL_ATTEMPT_COOLDOWN[str(book_id)] = (
-            self._clock() + FULL_ATTEMPT_BACKOFF,
-            tuple(sorted(source.marketplace for source in sources)),
-        )
+        self._cooldown.mark(book_id, sources, self._clock())
 
     def _is_stale(self, row: Any, now: datetime) -> bool:
         """Apakah snapshot sudah lebih tua dari `cache_ttl`."""

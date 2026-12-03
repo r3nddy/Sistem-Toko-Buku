@@ -18,13 +18,16 @@ from fastapi import Depends, HTTPException, status
 
 from app.core.service_error import ServiceError
 from app.services.cart_service import CartService, cart_service
-from app.services.category_service import CategoryService, category_service
+from app.schemas.category import CategoryCreate, CategoryUpdate
+from app.schemas.promo import PromoCreate, PromoUpdate
+from app.services.category_service import category_service
+from app.services.kontrak_tabel import LayananKategori, LayananTabel
 from app.services.community.errors import CommunityError
 from app.services.dashboard_service import DashboardService, dashboard_service
 from app.services.inventory_service import InventoryService, inventory_service
 from app.services.order_service import OrderService, order_service
 from app.services.payment_service import PaymentService, payment_service
-from app.services.promo_service import PromoService, promo_service
+from app.services.promo_service import promo_service
 from app.services.review_errors import ReviewError
 from app.services.rewards.errors import RewardsError
 from app.services.rewards.service import RewardsService, rewards_service
@@ -46,10 +49,10 @@ def get_order_service() -> OrderService:
 def get_cart_service() -> CartService:
     return cart_service
 
-def get_category_service() -> CategoryService:
+def get_category_service() -> LayananKategori[CategoryCreate, CategoryUpdate]:
     return category_service
 
-def get_promo_service() -> PromoService:
+def get_promo_service() -> LayananTabel[PromoCreate, PromoUpdate]:
     return promo_service
 
 def get_dashboard_service() -> DashboardService:
@@ -66,8 +69,8 @@ RewardsSvc = Annotated[RewardsService, Depends(get_rewards_service)]
 PaymentSvc = Annotated[PaymentService, Depends(get_payment_service)]
 OrderSvc = Annotated[OrderService, Depends(get_order_service)]
 CartSvc = Annotated[CartService, Depends(get_cart_service)]
-CategorySvc = Annotated[CategoryService, Depends(get_category_service)]
-PromoSvc = Annotated[PromoService, Depends(get_promo_service)]
+CategorySvc = Annotated[LayananKategori[CategoryCreate, CategoryUpdate], Depends(get_category_service)]
+PromoSvc = Annotated[LayananTabel[PromoCreate, PromoUpdate], Depends(get_promo_service)]
 DashboardSvc = Annotated[DashboardService, Depends(get_dashboard_service)]
 InventorySvc = Annotated[InventoryService, Depends(get_inventory_service)]
 

@@ -17,7 +17,6 @@ Rate limit pengiriman pesan (`SendRateLimiter`) in-memory per proses; lihat
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Annotated, Any
 from uuid import UUID
@@ -60,7 +59,7 @@ from app.services.community.repository import (
     OrmMessageInteractionRepository,
     OrmMessageRepository,
 )
-from app.services.rewards.service import RewardsService
+from app.services.rewards_hooks import RewardHooks
 
 logger = logging.getLogger(__name__)
 
@@ -92,62 +91,19 @@ def get_message_service(
 ) -> MessageService:
     """Service pesan dengan pembatas laju proses dan hook Book Rewards.
 
-    Hook dibungkus closure agar service reward datang dari `Depends` — tes yang
-    mengganti `get_message_service` tidak perlu tahu soal reward sama sekali.
+    Hook disusun oleh `RewardHooks` (aturan bisnis), bukan closure di router —
+    tes yang mengganti `get_message_service` tetap tidak perlu tahu soal reward.
     """
-
-    async def on_contribution(
-        moderator: UserPayload,
-        message_id: UUID,
-        author_id: UUID,
-        payload: MessageModeration,
-    ) -> None:
-        await _reward_contribution(rewards, moderator, message_id, author_id, payload)
-
-    async def on_helpful(message_id: UUID) -> None:
-        await _reward_helpful(rewards, message_id)
-
+    hooks = RewardHooks(rewards)
     return MessageService(
         groups,
         OrmMemberRepository(db),
         OrmMessageRepository(db),
         send_limiter,
         OrmMessageInteractionRepository(db),
-        on_contribution_approved=on_contribution,
-        on_helpful=on_helpful,
+        on_contribution_approved=hooks.contribution_approved,
+        on_helpful=hooks.answer_helpful,
     )
-
-
-async def _reward_contribution(
-    rewards: RewardsService,
-    moderator: UserPayload,
-    message_id: UUID,
-    author_id: UUID,
-    payload: MessageModeration,
-) -> None:
-    """Hook Book Rewards: poin kontribusi untuk pesan yang disetujui.
-
-    Kegagalan reward (mis. cap harian) tidak menggagalkan moderasi — pesan
-    tetap disetujui, hanya poinnya yang tidak diberikan. Backfill admin dapat
-    menyusulkan reward yang tertinggal.
-    """
-    try:
-        await asyncio.to_thread(
-            rewards.reward_contribution,
-            message_id=message_id,
-            author_id=author_id,
-            reviewer=moderator.id,
-        )
-    except Exception:
-        logger.exception("Reward kontribusi %s gagal", message_id)
-
-
-async def _reward_helpful(rewards: RewardsService, message_id: UUID) -> None:
-    """Hook Book Rewards: poin penulis jawaban setelah tanda "membantu" cukup."""
-    try:
-        await asyncio.to_thread(rewards.reward_helpful_answer, message_id=message_id)
-    except Exception:
-        logger.exception("Reward jawaban membantu %s gagal", message_id)
 
 
 GroupSvc = Annotated[GroupService, Depends(get_group_service)]

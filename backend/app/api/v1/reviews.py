@@ -16,7 +16,6 @@ detail Bahasa Indonesia. Izin, spam, dan batas harian diputuskan di service.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -38,7 +37,7 @@ from app.schemas.review import (
 from app.services.review_errors import ReviewError
 from app.services.review_repository import OrmReviewRepository
 from app.services.review_service import ReviewService
-from app.services.rewards.service import RewardsService
+from app.services.rewards_hooks import RewardHooks
 
 router = APIRouter(tags=["reviews"])
 
@@ -52,25 +51,7 @@ def get_review_service(db: Db, rewards: RewardsSvc) -> ReviewService:
     """Service ulasan; provider terpisah agar mudah diganti di tes."""
     return ReviewService(
         OrmReviewRepository(db),
-        on_approved=lambda admin, review: _reward_approved_review(rewards, admin, review),
-    )
-
-
-async def _reward_approved_review(
-    rewards: RewardsService, admin: UserPayload, review: ReviewRead
-) -> None:
-    """Hook Book Rewards: beri poin ulasan yang baru disetujui.
-
-    Dijalankan sebelum commit moderasi, sehingga kegagalan ledger membatalkan
-    keputusan — tidak ada ulasan "approved" tanpa reward. Ledger berjalan di
-    koneksi PostgREST terpisah (sinkron) karena RPC `apply_point_transaction`
-    hanya tersedia untuk `service_role`; idempotensinya per (pengguna, buku)
-    membuat pemanggilan ulang aman.
-    """
-    await asyncio.to_thread(
-        rewards.reward_review,
-        review_id=review.id,
-        reviewer=admin.id,
+        on_approved=RewardHooks(rewards).review_approved,
     )
 
 

@@ -5,8 +5,10 @@ menyediakan endpoint kesehatan. Jalankan lewat `uvicorn app.main:app`.
 """
 
 import contextlib
+import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
@@ -30,6 +32,7 @@ from app.api.v1 import (
 )
 from app.core.config import settings
 from app.services.advisor.gemini import close_gemini_client
+from app.services.kesalahan_katalog import KesalahanKatalog
 
 
 @contextlib.asynccontextmanager
@@ -50,6 +53,16 @@ app = FastAPI(
     redoc_url="/redoc",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(KesalahanKatalog)
+async def tangani_kesalahan_katalog(request: Request, exc: KesalahanKatalog) -> JSONResponse:
+    """Pertahankan format detail API dan catat kegagalan operasi katalog."""
+    if exc.__cause__ is not None:
+        logging.getLogger(__name__).warning("Operasi katalog gagal: %s %s (%s)", request.method,
+                                            request.url.path, type(exc.__cause__).__name__)
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
 
 # Hanya untuk development: dev server Next bisa dibuka lewat IP LAN mesin ini.
 # Daftar eksplisit `FRONTEND_ORIGINS` tetap berlaku di semua environment.
