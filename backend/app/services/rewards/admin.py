@@ -46,7 +46,7 @@ class AdminRewards:
                 raise invalid_request(
                     f"Nilai aturan {key} harus di antara 0 dan {definition.max_value}."
                 )
-        self._repo.set_rules(values, actor_id=admin.id)
+        self._aturan.set_rules(values, actor_id=admin.id)
         return self.list_rules()
 
     def adjust_points(
@@ -81,7 +81,7 @@ class AdminRewards:
         orders = 0
         rewarded = 0
         total = 0
-        for order in self._repo.list_completed_orders():
+        for order in self._sumber.list_completed_orders():
             orders += 1
             result = self.reward_order(str(order["id"]))
             if result is not None:
@@ -89,7 +89,7 @@ class AdminRewards:
                 total += result.points_delta
 
         reviews = 0
-        for review in self._repo.list_reviews(status="approved"):
+        for review in self._sumber.list_reviews(status="approved"):
             reviews += 1
             try:
                 self.reward_review(
@@ -102,9 +102,9 @@ class AdminRewards:
                 logger.warning("Backfill ulasan %s gagal: %s", review["id"], exc)
 
         messages = 0
-        for message in self._repo.list_approved_messages():
+        for message in self._sumber.list_approved_messages():
             messages += 1
-            activity = self._repo.get_activity(
+            activity = self._aktivitas.get_activity(
                 user_id=message["sender_id"],
                 activity_type="community_contribution",
                 source_type="chat_message",
@@ -135,9 +135,9 @@ class AdminRewards:
         Saldo yang berbeda **dilaporkan**, tidak diperbaiki otomatis — koreksi
         harus lewat penyesuaian admin yang tercatat.
         """
-        rows = self._repo.reconcile()
+        rows = self._buku_besar.reconcile()
         return ReconcileReport(
-            users_checked=self._repo.count_profiles(),
+            users_checked=self._profil.count_profiles(),
             mismatched=[
                 {
                     "user_id": str(row["user_id"]),
@@ -151,7 +151,7 @@ class AdminRewards:
     def list_activities(
         self, *, status: str | None, page: int, limit: int
     ) -> RewardActivityPage:
-        rows, total = self._repo.list_activities(status=status, page=page, limit=limit)
+        rows, total = self._aktivitas.list_activities(status=status, page=page, limit=limit)
         return RewardActivityPage(
             items=[
                 RewardActivityRead(

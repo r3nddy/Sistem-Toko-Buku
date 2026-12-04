@@ -27,7 +27,7 @@ ReviewGenerator = Callable[..., Any]
 
 class AiReviewGeneration:
     def get_generation(self, user: UserPayload, generation_id: UUID) -> AIReviewGenerationRead:
-        row = self._repo.get_generation_by_id(generation_id)
+        row = self._generasi.get_generation_by_id(generation_id)
         if row is None or str(row["user_id"]) != user.id:
             # Milik orang lain dilaporkan 404, bukan 403.
             raise RewardsError(404, "GENERATION_NOT_FOUND", "Ulasan AI tidak ditemukan.")
@@ -36,7 +36,7 @@ class AiReviewGeneration:
     def list_generations(
         self, user: UserPayload, *, page: int, limit: int
     ) -> tuple[list[AIReviewSummary], int]:
-        rows, total = self._repo.list_generations(user.id, page=page, limit=limit)
+        rows, total = self._generasi.list_generations(user.id, page=page, limit=limit)
         return [self._generation_summary(row) for row in rows], total
 
     @staticmethod
@@ -82,23 +82,23 @@ class AiReviewGeneration:
         4. Panggil generator. Sukses → simpan hasil. Gagal → refund otomatis.
         """
         key = idempotency_key or f"ai:{uuid4()}"
-        existing = self._repo.get_generation(user_id=user.id, idempotency_key=key)
+        existing = self._generasi.get_generation(user_id=user.id, idempotency_key=key)
         if existing is not None:
             return self._generation_read(existing), True
 
-        prior = self._repo.find_success_generation(
+        prior = self._generasi.find_success_generation(
             user_id=user.id, book_id=book_id, spoiler_level=spoiler_level.value
         )
         if prior is not None:
             return self._generation_read(prior), True
 
         rules = self.rules()
-        units = self._repo.count_books_bought(user.id, book_id=book_id)
+        units = self._sumber.count_books_bought(user.id, book_id=book_id)
         decision = access.evaluate_access(
             level=spoiler_level.value, units_bought=units, rules=rules
         )
         generation_id = uuid4()
-        created = self._repo.create_generation(
+        created = self._generasi.create_generation(
             generation_id=generation_id,
             user_id=user.id,
             book_id=book_id,
@@ -109,9 +109,9 @@ class AiReviewGeneration:
         )
         if created is None:
             # Request paralel dengan key/level yang sama menang lebih dulu.
-            winner = self._repo.get_generation(user_id=user.id, idempotency_key=key)
+            winner = self._generasi.get_generation(user_id=user.id, idempotency_key=key)
             if winner is None:
-                winner = self._repo.get_unlocked_generation(
+                winner = self._generasi.get_unlocked_generation(
                     user_id=user.id, book_id=book_id, spoiler_level=spoiler_level.value
                 )
             if winner is not None:
@@ -133,7 +133,7 @@ class AiReviewGeneration:
                     metadata={"level": spoiler_level.value},
                 )
             except RewardsError:
-                self._repo.update_generation(
+                self._generasi.update_generation(
                     generation_id,
                     status="failed",
                     failure_reason="charge_failed",
@@ -141,7 +141,7 @@ class AiReviewGeneration:
                 )
                 raise
             if charge is not None:
-                self._repo.update_generation(
+                self._generasi.update_generation(
                     generation_id, redemption_tx_id=str(charge.transaction_id)
                 )
                 created["redemption_tx_id"] = str(charge.transaction_id)
@@ -157,7 +157,7 @@ class AiReviewGeneration:
     ) -> AIReviewGenerationRead:
         """Panggil generator untuk baris `pending`; refund bila gagal."""
         generation_id = str(generation["id"])
-        self._repo.update_generation(generation_id, started_at=_now_iso())
+        self._generasi.update_generation(generation_id, started_at=_now_iso())
         try:
             review = generator(
                 book=book, spoiler_level=SpoilerLevel(generation["spoiler_level"])
@@ -166,10 +166,10 @@ class AiReviewGeneration:
             logger.exception("Generasi AI review %s gagal", generation_id)
             self._refund_generation(generation, reason=f"generation_failed: {exc}")
             return self._generation_read(
-                self._repo.get_generation_by_id(generation["id"]) or generation
+                self._generasi.get_generation_by_id(generation["id"]) or generation
             )
 
-        self._repo.update_generation(
+        self._generasi.update_generation(
             generation_id,
             status="success",
             result=review.model_dump(mode="json"),
@@ -177,7 +177,7 @@ class AiReviewGeneration:
             completed_at=_now_iso(),
         )
         return self._generation_read(
-            self._repo.get_generation_by_id(generation["id"]) or generation
+            self._generasi.get_generation_by_id(generation["id"]) or generation
         )
 
     def _refund_generation(self, generation: dict[str, Any], *, reason: str) -> None:
@@ -191,9 +191,9 @@ class AiReviewGeneration:
             return
         redemption = None
         if generation.get("redemption_tx_id"):
-            redemption = self._repo.find_transaction_by_id(generation["redemption_tx_id"])
+            redemption = self._buku_besar.find_transaction_by_id(generation["redemption_tx_id"])
         if redemption is None:
-            redemption = self._repo.find_transaction(
+            redemption = self._buku_besar.find_transaction(
                 transaction_type="ai_redemption",
                 source_type="ai_generation",
                 source_id=str(generation["id"]),
@@ -209,7 +209,7 @@ class AiReviewGeneration:
                 book_id=generation.get("book_id"),
                 metadata={"reason": reason[:200]},
             )
-        self._repo.update_generation(
+        self._generasi.update_generation(
             generation["id"],
             status="failed",
             failure_reason=reason[:500],
@@ -222,7 +222,7 @@ class AiReviewGeneration:
         """Job pemulihan: generasi `pending` yang mati di tengah jalan direfund."""
         cutoff = (datetime.now(UTC) - older_than).isoformat()
         count = 0
-        for generation in self._repo.list_stale_pending(older_than=cutoff):
+        for generation in self._generasi.list_stale_pending(older_than=cutoff):
             self._refund_generation(generation, reason="stale_pending")
             count += 1
         return count

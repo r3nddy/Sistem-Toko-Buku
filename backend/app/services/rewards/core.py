@@ -3,10 +3,15 @@
 Modul ini sengaja tidak berisi aturan bisnis apa pun. Isinya hanya tiga hal
 yang dipakai seluruh modul reward lain:
 
-1. `RewardsCore.__init__` — injeksi `LedgerGateway` dan `RewardsRepository`.
+1. `RewardsCore.__init__` — injeksi `LedgerGateway` dan lima repository per
+   aggregate (`repository.py`). Sebelumnya satu `RewardsRepository` melayani
+   semua tabel; sekarang setiap modul memakai repository yang domainnya sama.
 2. `rules()` — aturan reward dari tabel dengan fallback ke katalog bawaan.
 3. `_apply()` — satu-satunya jalur perubahan saldo, lengkap dengan penerjemahan
    kode error PostgreSQL menjadi `RewardsError`.
+
+Setiap repository opsional; yang tidak diberikan memakai implementasi PostgREST
+bawaan. Tes cukup menyuntikkan repository yang benar-benar dipakai jalurnya.
 """
 
 from __future__ import annotations
@@ -18,8 +23,13 @@ from uuid import UUID
 
 from app.services.rewards.errors import RewardsError, from_rpc_error
 from app.services.rewards.repository import (
+    AktivitasRewardRepository,
+    AturanRewardRepository,
+    BukuBesarPoinRepository,
+    GenerasiUlasanRepository,
     LedgerGateway,
-    RewardsRepository,
+    ProfilPoinRepository,
+    SumberRewardRepository,
     SupabaseLedger,
 )
 from app.services.rewards.rule_catalog import DEFAULT_VALUES
@@ -44,13 +54,24 @@ class RewardsCore:
     def __init__(
         self,
         ledger: LedgerGateway | None = None,
-        repository: RewardsRepository | None = None,
+        *,
+        profil: ProfilPoinRepository | None = None,
+        aturan: AturanRewardRepository | None = None,
+        buku_besar: BukuBesarPoinRepository | None = None,
+        aktivitas: AktivitasRewardRepository | None = None,
+        generasi: GenerasiUlasanRepository | None = None,
+        sumber: SumberRewardRepository | None = None,
     ) -> None:
         self._ledger: LedgerGateway = ledger or SupabaseLedger()
-        self._repo: RewardsRepository = repository or RewardsRepository()
+        self._profil = profil or ProfilPoinRepository()
+        self._aturan = aturan or AturanRewardRepository()
+        self._buku_besar = buku_besar or BukuBesarPoinRepository()
+        self._aktivitas = aktivitas or AktivitasRewardRepository()
+        self._generasi = generasi or GenerasiUlasanRepository()
+        self._sumber = sumber or SumberRewardRepository()
 
     def rules(self) -> dict[str, int]:
-        return {**DEFAULT_VALUES, **self._repo.load_rules()}
+        return {**DEFAULT_VALUES, **self._aturan.load_rules()}
 
     @staticmethod
     def _ledger_result(row: dict[str, Any] | None) -> LedgerResult | None:

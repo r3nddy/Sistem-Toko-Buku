@@ -4,7 +4,7 @@ Sebelumnya satu class 800 baris memegang enam tanggung jawab: pembelian, konten,
 admin, penagihan advisor, generasi AI, dan ringkasan pengguna. Kini masing-masing
 punya modulnya sendiri, dan class ini hanya merangkainya:
 
-- `core.py` — state bersama (`_ledger`, `_repo`) dan `_apply()`;
+- `core.py` — state bersama (`_ledger`, repository per aggregate) dan `_apply()`;
 - `account.py` — `get_me`, `list_transactions`, `get_balance`, `spoiler_access`;
 - `purchase.py` — `reward_order`, `reverse_order`;
 - `content.py` — `reward_review`, `reward_contribution`, `reward_helpful_answer`;
@@ -13,7 +13,7 @@ punya modulnya sendiri, dan class ini hanya merangkainya:
 - `generation.py` — siklus generasi ulasan AI.
 
 **Mengapa inheritance, bukan komposisi.** Method-method ini berbagi satu state
-(`_ledger`, `_repo`, dan `_apply` yang di-patch tes). Kalau tiap modul menjadi
+(`_ledger`, repository, dan `_apply` yang di-patch tes). Kalau tiap modul menjadi
 objek terpisah, patch `svc._apply` di `tests/test_rewards.py` tidak lagi
 mempengaruhi jalur lain, dan setiap router harus menyusun enam objek. Dengan
 mixin, pemanggil tetap memakai satu instance, sementara setiap berkas punya satu
