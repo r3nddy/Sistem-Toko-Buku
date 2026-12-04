@@ -27,4 +27,4 @@ def _order_clause(self) -> tuple[str, bool]:
 
 **Latihan:** apakah membalik urutan di router setelah hasil diterima setara secara desain? **Kunci:** hasilnya bisa terlihat sama, tetapi kebijakan urutan kini tersebar. Pemanggil service lain tetap menerima urutan lama.
 
-[Panduan utama](../OOP_SOLID_FASTAPI.md) · [Berikutnya: OCP](02-open-closed.md)
+[Panduan utama](../OOP_SOLID_FASTAPI.md) · [Studi kasus: kode lengkap sebelum/sesudah](srp-studi-kasus.md) · [Berikutnya: OCP](02-open-closed.md)

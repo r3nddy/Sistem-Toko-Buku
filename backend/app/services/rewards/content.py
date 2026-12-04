@@ -30,7 +30,7 @@ class ContentRewards:
         `ReviewRead`), keduanya dibaca ulang dari tabel `reviews`.
         """
         if user_id is None or book_id is None:
-            stored = self._repo.get_review(review_id)
+            stored = self._sumber.get_review(review_id)
             if stored is None:
                 raise RewardsError(404, "REVIEW_NOT_FOUND", "Ulasan tidak ditemukan.")
             user_id = user_id or stored["user_id"]
@@ -50,8 +50,8 @@ class ContentRewards:
                 book_id=book_id,
                 metadata={"review_id": str(review_id)},
             )
-        self._repo.mark_review_rewarded(review_id)
-        self._repo.upsert_activity(
+        self._sumber.mark_review_rewarded(review_id)
+        self._aktivitas.upsert_activity(
             user_id=user_id,
             activity_type="review",
             source_type="review",
@@ -106,12 +106,12 @@ class ContentRewards:
         Idempotensi ganda: key ledger per pesan dan index unik
         `uq_point_tx_community (user_id, source_type, source_id)`.
         """
-        message = self._repo.get_message(message_id)
+        message = self._sumber.get_message(message_id)
         if message is None or message.get("deleted_at") or not message.get("parent_message_id"):
             return None
         rules = self.rules()
         minimum = rules.get("helpful_answer_min_marks", 0)
-        if minimum <= 0 or self._repo.count_helpful_marks(message_id) < minimum:
+        if minimum <= 0 or self._sumber.count_helpful_marks(message_id) < minimum:
             return None
         points = rules.get("helpful_answer_points", 0)
         if points <= 0:
@@ -152,7 +152,7 @@ class ContentRewards:
         if result is None:
             return
         now = _now_iso()
-        self._repo.upsert_activity(
+        self._aktivitas.upsert_activity(
             user_id=user_id,
             activity_type=activity_type,
             source_type="chat_message",

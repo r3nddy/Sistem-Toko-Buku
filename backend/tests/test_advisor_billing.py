@@ -133,7 +133,8 @@ class _BalanceReportingRewards(RewardsService):
     """
 
     def __init__(self, ledger: FakeLedger) -> None:
-        super().__init__(ledger=ledger, repository=FakeRepo(ledger))
+        fake = FakeRepo(ledger)
+        super().__init__(ledger=ledger, profil=fake, aturan=fake, buku_besar=fake)
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +268,7 @@ async def test_sufficient_balance_charges_rule_cost_once(billing, ledger):
 
 @pytest.mark.asyncio
 async def test_cost_follows_reward_rule_not_a_hardcoded_number(billing, ledger, rewards):
-    rewards._repo.rules["advisor_message_points"] = 25  # type: ignore[attr-defined]
+    rewards._aturan.rules["advisor_message_points"] = 25  # type: ignore[attr-defined]
     _identify()
 
     status_code, body = await _post({"message": "carikan buku bisnis"})
@@ -279,7 +280,7 @@ async def test_cost_follows_reward_rule_not_a_hardcoded_number(billing, ledger, 
 
 @pytest.mark.asyncio
 async def test_zero_rule_cost_never_touches_ledger(billing, ledger, rewards):
-    rewards._repo.rules["advisor_message_points"] = 0  # type: ignore[attr-defined]
+    rewards._aturan.rules["advisor_message_points"] = 0  # type: ignore[attr-defined]
     _identify()
 
     status_code, body = await _post({"message": "carikan buku bisnis"})

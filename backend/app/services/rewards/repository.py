@@ -1,16 +1,28 @@
-"""Akses data untuk Book Rewards.
+"""Akses data untuk Book Rewards, dipecah per aggregate.
 
-Dua jalur sengaja dipisah:
+Sebelumnya satu `RewardsRepository` (±360 baris) melayani tujuh domain tabel
+sekaligus. Setiap perubahan skema `orders`, `reviews`, `chat_messages`, atau
+`ai_review_generations` memaksa file reward ikut berubah, padahal tabel-tabel itu
+milik fitur lain. Sekarang satu file per aggregate:
 
-- **`LedgerGateway`** — satu-satunya jalur perubahan saldo: RPC
-  `apply_point_transaction` lewat PostgREST (`supabase_admin`). RPC-nya
-  atomic (kunci baris profil + tulis ledger dalam satu transaksi), jadi
-  idempotensi, cap harian, dan saldo tidak bisa dilewati dari aplikasi.
-- **`RewardsRepository`** — tabel lain yang dibaca/ditulis backend
-  (`reward_rules`, `reward_activities`, `ai_review_generations`,
-  `point_transactions`) dan kueri turunan dari tabel milik fitur lain
+- `ProfilPoinRepository` — `profiles` (saldo cache).
+- `AturanRewardRepository` — `reward_rules` (+ RPC `set_reward_rules`).
+- `BukuBesarPoinRepository` — `point_transactions` (+ RPC rekonsiliasi).
+- `AktivitasRewardRepository` — `reward_activities`.
+- `GenerasiUlasanRepository` — `ai_review_generations`.
+- `SumberRewardRepository` — tabel milik fitur lain yang **hanya dibaca**
   (`orders`, `order_items`, `books`, `reviews`, `chat_messages`,
-  `chat_message_helpful_marks`, `profiles`).
+  `chat_message_helpful_marks`).
+
+`LedgerGateway` / `SupabaseLedger` tetap di sini: itu satu-satunya jalur
+perubahan saldo (RPC `apply_point_transaction`), bukan akses tabel biasa.
+
+**Jalur klien.** Setiap repository menerima `Client` konkret. Pemanggil yang
+ingin klien dibaca saat dipanggil (mis. tes yang mem-patch
+`app.core.supabase.supabase_admin` setelah service dibuat) menyuntikkan
+`_KlienLazy()` — callable yang mengembalikan klien global setiap kali dipakai.
+Default tanpa argumen memakai `_KlienLazy()` yang sama, jadi perilaku singleton
+tidak berubah.
 
 Alasan tidak memakai ORM async untuk ledger: `orders`/`payments` sudah dikelola
 `OrderService` lewat PostgREST, dan reward pembelian harus memakai source of
@@ -27,6 +39,44 @@ from uuid import UUID
 
 from app.core.supabase import supabase_admin
 from supabase import Client
+
+#: Sumber klien yang bisa diberikan ke repository.
+#:
+#: - `Client` — klien konkret (fake di tes, atau klien yang memang sudah dimiliki
+#:   pemanggil);
+#: - callable tanpa argumen — dipanggil **setiap kali** klien dibutuhkan.
+SumberKlien = Client | Any
+
+
+class _KlienLazy:
+    """Callable yang membaca `app.core.supabase.supabase_admin` saat dipanggil."""
+
+    def __call__(self) -> Client:
+        return supabase_admin
+
+
+class _RepositoryDasar:
+    """Menyelesaikan `SumberKlien` menjadi klien untuk satu operasi."""
+
+    def __init__(self, client: SumberKlien | None = None) -> None:
+        self._sumber = client if client is not None else _KlienLazy()
+
+    @property
+    def _client(self) -> Client:
+        return self._sumber() if callable(self._sumber) else self._sumber
+
+
+def _rows(response: Any) -> list[dict[str, Any]]:
+    return list(getattr(response, "data", None) or [])
+
+
+def _is_unique_violation(error: Exception) -> bool:
+    """Deteksi pelanggaran UNIQUE dari PostgREST tanpa bergantung library-nya."""
+    code = getattr(error, "code", None)
+    if code in ("23505", "PGRST23505"):
+        return True
+    text = str(error)
+    return "23505" in text or "duplicate key" in text.lower()
 
 
 class LedgerGateway(Protocol):
@@ -94,26 +144,14 @@ class SupabaseLedger(LedgerGateway):
         return data
 
 
-def _rows(response: Any) -> list[dict[str, Any]]:
-    return list(getattr(response, "data", None) or [])
+# ---------------------------------------------------------------------------
+# Profil & saldo (`profiles`)
+# ---------------------------------------------------------------------------
 
 
-def _is_unique_violation(error: Exception) -> bool:
-    """Deteksi pelanggaran UNIQUE dari PostgREST tanpa bergantung library-nya."""
-    code = getattr(error, "code", None)
-    if code in ("23505", "PGRST23505"):
-        return True
-    text = str(error)
-    return "23505" in text or "duplicate key" in text.lower()
+class ProfilPoinRepository(_RepositoryDasar):
+    """Saldo cache di `profiles.points`; sumber kebenaran tetap ledger."""
 
-
-class RewardsRepository:
-    """Kueri pendukung ledger. Tidak pernah menulis `point_transactions` langsung."""
-
-    def __init__(self, client: Client | None = None) -> None:
-        self._client = client or supabase_admin
-
-    # -- profil & saldo -------------------------------------------------
     def get_profile(self, user_id: UUID | str) -> dict[str, Any] | None:
         for row in _rows(
             self._client.table("profiles")
@@ -125,7 +163,19 @@ class RewardsRepository:
             return row
         return None
 
-    # -- aturan ---------------------------------------------------------
+    def count_profiles(self) -> int:
+        response = self._client.table("profiles").select("id", count="exact").limit(1).execute()
+        return int(getattr(response, "count", 0) or 0)
+
+
+# ---------------------------------------------------------------------------
+# Aturan reward (`reward_rules`)
+# ---------------------------------------------------------------------------
+
+
+class AturanRewardRepository(_RepositoryDasar):
+    """Baca/ubah `reward_rules`; penulisan hanya lewat RPC ber-audit."""
+
     def load_rules(self) -> dict[str, int]:
         return {
             str(row["key"]): int(row["value"])
@@ -145,7 +195,15 @@ class RewardsRepository:
              "p_actor": str(actor_id)},
         ).execute()
 
-    # -- ledger ---------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Ledger (`point_transactions`)
+# ---------------------------------------------------------------------------
+
+
+class BukuBesarPoinRepository(_RepositoryDasar):
+    """Baca `point_transactions`. Tidak pernah menulis ledger secara langsung."""
+
     def list_transactions(
         self, user_id: UUID | str, *, page: int, limit: int
     ) -> tuple[list[dict[str, Any]], int]:
@@ -198,93 +256,15 @@ class RewardsRepository:
         """Baris `profiles.points` yang berbeda dari jumlah ledger."""
         return _rows(self._client.rpc("reconcile_reward_points", {}).execute())
 
-    def count_profiles(self) -> int:
-        response = self._client.table("profiles").select("id", count="exact").limit(1).execute()
-        return int(getattr(response, "count", 0) or 0)
 
-    # -- pembelian ------------------------------------------------------
-    def get_order(self, order_id: str) -> dict[str, Any] | None:
-        rows = _rows(
-            self._client.table("orders")
-            .select("id, user_id, status, total")
-            .eq("id", str(order_id))
-            .limit(1)
-            .execute()
-        )
-        return rows[0] if rows else None
+# ---------------------------------------------------------------------------
+# Aktivitas reward (`reward_activities`)
+# ---------------------------------------------------------------------------
 
-    def list_completed_orders(self) -> list[dict[str, Any]]:
-        return _rows(
-            self._client.table("orders")
-            .select("id, user_id, status, total")
-            .eq("status", "completed")
-            .execute()
-        )
 
-    def count_books_bought(self, user_id: UUID | str, *, book_id: UUID | str | None = None) -> int:
-        """Total unit buku dari pesanan selesai (seluruhnya, atau satu buku)."""
-        data = self._client.rpc(
-            "reward_units_bought",
-            {"p_user": str(user_id), "p_book": str(book_id) if book_id else None},
-        ).execute().data
-        if isinstance(data, list):
-            data = data[0] if data else 0
-        return int(data or 0)
+class AktivitasRewardRepository(_RepositoryDasar):
+    """Jejak moderasi reward ulasan/kontribusi/jawaban membantu."""
 
-    # -- ulasan ---------------------------------------------------------
-    def get_review(self, review_id: UUID | str) -> dict[str, Any] | None:
-        rows = _rows(
-            self._client.table("reviews")
-            .select("id, user_id, book_id, status")
-            .eq("id", str(review_id))
-            .limit(1)
-            .execute()
-        )
-        return rows[0] if rows else None
-
-    def list_reviews(self, *, status: str) -> list[dict[str, Any]]:
-        return _rows(
-            self._client.table("reviews")
-            .select("id, user_id, book_id, status")
-            .eq("status", status)
-            .execute()
-        )
-
-    def mark_review_rewarded(self, review_id: UUID | str) -> None:
-        self._client.table("reviews").update(
-            {"status": "rewarded"}
-        ).eq("id", str(review_id)).eq("status", "approved").execute()
-
-    # -- komunitas ------------------------------------------------------
-    def get_message(self, message_id: UUID | str) -> dict[str, Any] | None:
-        rows = _rows(
-            self._client.table("chat_messages")
-            .select("id, sender_id, moderation_status, deleted_at, parent_message_id")
-            .eq("id", str(message_id))
-            .limit(1)
-            .execute()
-        )
-        return rows[0] if rows else None
-
-    def count_helpful_marks(self, message_id: UUID | str) -> int:
-        response = (
-            self._client.table("chat_message_helpful_marks")
-            .select("user_id", count="exact")
-            .eq("message_id", str(message_id))
-            .limit(1)
-            .execute()
-        )
-        return int(getattr(response, "count", 0) or 0)
-
-    def list_approved_messages(self) -> list[dict[str, Any]]:
-        return _rows(
-            self._client.table("chat_messages")
-            .select("id, sender_id")
-            .eq("moderation_status", "approved")
-            .execute()
-        )
-
-    # -- aktivitas ------------------------------------------------------
     def upsert_activity(
         self,
         *,
@@ -341,7 +321,15 @@ class RewardsRepository:
         response = query.order("created_at", desc=True).range(start, start + limit - 1).execute()
         return _rows(response), int(getattr(response, "count", 0) or 0)
 
-    # -- generasi AI ----------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Generasi ulasan AI (`ai_review_generations`)
+# ---------------------------------------------------------------------------
+
+
+class GenerasiUlasanRepository(_RepositoryDasar):
+    """Siklus hidup baris `ai_review_generations`."""
+
     def create_generation(
         self,
         *,
@@ -464,7 +452,115 @@ class RewardsRepository:
         )
 
 
-__all__ = ["LedgerGateway", "RewardsRepository", "SupabaseLedger", "ledger_gateway"]
+# ---------------------------------------------------------------------------
+# Sumber reward — tabel milik fitur lain, hanya dibaca
+# ---------------------------------------------------------------------------
+
+
+class SumberRewardRepository(_RepositoryDasar):
+    """Baca sumber reward dari tabel fitur lain. Tidak pernah menulisnya.
+
+    Satu repository karena satu alasan berubah: "bentuk data sumber berubah".
+    Penulisan ke tabel ini tetap milik fitur asalnya (`OrderService`,
+    `ReviewService`, `MessageService`); reward hanya membaca.
+    """
+
+    # -- pembelian ------------------------------------------------------
+    def get_order(self, order_id: str) -> dict[str, Any] | None:
+        rows = _rows(
+            self._client.table("orders")
+            .select("id, user_id, status, total")
+            .eq("id", str(order_id))
+            .limit(1)
+            .execute()
+        )
+        return rows[0] if rows else None
+
+    def list_completed_orders(self) -> list[dict[str, Any]]:
+        return _rows(
+            self._client.table("orders")
+            .select("id, user_id, status, total")
+            .eq("status", "completed")
+            .execute()
+        )
+
+    def count_books_bought(self, user_id: UUID | str, *, book_id: UUID | str | None = None) -> int:
+        """Total unit buku dari pesanan selesai (seluruhnya, atau satu buku)."""
+        data = self._client.rpc(
+            "reward_units_bought",
+            {"p_user": str(user_id), "p_book": str(book_id) if book_id else None},
+        ).execute().data
+        if isinstance(data, list):
+            data = data[0] if data else 0
+        return int(data or 0)
+
+    # -- ulasan ---------------------------------------------------------
+    def get_review(self, review_id: UUID | str) -> dict[str, Any] | None:
+        rows = _rows(
+            self._client.table("reviews")
+            .select("id, user_id, book_id, status")
+            .eq("id", str(review_id))
+            .limit(1)
+            .execute()
+        )
+        return rows[0] if rows else None
+
+    def list_reviews(self, *, status: str) -> list[dict[str, Any]]:
+        return _rows(
+            self._client.table("reviews")
+            .select("id, user_id, book_id, status")
+            .eq("status", status)
+            .execute()
+        )
+
+    def mark_review_rewarded(self, review_id: UUID | str) -> None:
+        """Satu-satunya pengecualian tulis: menandai `rewarded` setelah ledger sukses."""
+        self._client.table("reviews").update(
+            {"status": "rewarded"}
+        ).eq("id", str(review_id)).eq("status", "approved").execute()
+
+    # -- komunitas ------------------------------------------------------
+    def get_message(self, message_id: UUID | str) -> dict[str, Any] | None:
+        rows = _rows(
+            self._client.table("chat_messages")
+            .select("id, sender_id, moderation_status, deleted_at, parent_message_id")
+            .eq("id", str(message_id))
+            .limit(1)
+            .execute()
+        )
+        return rows[0] if rows else None
+
+    def count_helpful_marks(self, message_id: UUID | str) -> int:
+        response = (
+            self._client.table("chat_message_helpful_marks")
+            .select("user_id", count="exact")
+            .eq("message_id", str(message_id))
+            .limit(1)
+            .execute()
+        )
+        return int(getattr(response, "count", 0) or 0)
+
+    def list_approved_messages(self) -> list[dict[str, Any]]:
+        return _rows(
+            self._client.table("chat_messages")
+            .select("id, sender_id")
+            .eq("moderation_status", "approved")
+            .execute()
+        )
+
+
+__all__ = [
+    "AktivitasRewardRepository",
+    "AturanRewardRepository",
+    "BukuBesarPoinRepository",
+    "GenerasiUlasanRepository",
+    "LedgerGateway",
+    "ProfilPoinRepository",
+    "SumberKlien",
+    "SumberRewardRepository",
+    "SupabaseLedger",
+    "ledger_gateway",
+]
 
 #: Instans default; tes mengganti lewat injeksi `RewardsService`.
 ledger_gateway: LedgerGateway = SupabaseLedger()

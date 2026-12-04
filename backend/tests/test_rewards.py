@@ -285,7 +285,17 @@ def repo() -> FakeRepo:
 
 @pytest.fixture
 def service(ledger: FakeLedger, repo: FakeRepo) -> RewardsService:
-    svc = RewardsService(ledger=ledger, repository=repo)  # type: ignore[arg-type]
+    # Satu fake memenuhi semua repository: setelah refactor SRP, setiap aggregate
+    # punya repository sendiri tetapi kontraknya tetap sesuai (lihat `FakeRepo`).
+    svc = RewardsService(
+        ledger=ledger,
+        profil=repo,
+        aturan=repo,
+        buku_besar=repo,
+        aktivitas=repo,
+        generasi=repo,
+        sumber=repo,
+    )
     original = svc._apply
 
     def apply_and_record(**kwargs):

@@ -17,7 +17,7 @@ class PurchaseRewards:
         ditarik) → selesai lagi **tidak** mendapat poin kedua; koreksi semacam
         itu dilakukan admin lewat penyesuaian manual yang tercatat.
         """
-        order = self._repo.get_order(order_id)
+        order = self._sumber.get_order(order_id)
         if order is None or order.get("status") != "completed":
             return None
         if not order.get("user_id"):
@@ -47,7 +47,7 @@ class PurchaseRewards:
         tengah jalan tidak pernah menghasilkan reversal ganda — index unik
         `uq_point_tx_reversal_per_order` menjadi jaring pengaman terakhir.
         """
-        purchase = self._repo.find_transaction(
+        purchase = self._buku_besar.find_transaction(
             transaction_type="purchase_reward", source_type="order", source_id=str(order_id)
         )
         if purchase is None:

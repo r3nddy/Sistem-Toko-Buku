@@ -69,7 +69,7 @@ class AdvisorBilling:
 
     def find_advisor_charge(self, *, message_id: UUID | str) -> dict[str, Any] | None:
         """Transaksi tagihan yang sudah ada untuk pesan ini (cek retry)."""
-        return self._repo.find_transaction(
+        return self._buku_besar.find_transaction(
             transaction_type="ai_chat_charge",
             source_type="ai_chat",
             source_id=str(message_id),

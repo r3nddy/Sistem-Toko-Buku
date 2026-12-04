@@ -31,13 +31,13 @@ _REWARD_TYPES = (
 
 class AccountRewards:
     def get_me(self, user: UserPayload, *, book_id: UUID | None = None) -> RewardsMe:
-        profile = self._repo.get_profile(user.id)
+        profile = self._profil.get_profile(user.id)
         if profile is None:
             raise RewardsError(404, "PROFILE_NOT_FOUND", "Profil tidak ditemukan.")
         rules = self.rules()
-        total_units = self._repo.count_books_bought(user.id)
+        total_units = self._sumber.count_books_bought(user.id)
         units = (
-            self._repo.count_books_bought(user.id, book_id=book_id)
+            self._sumber.count_books_bought(user.id, book_id=book_id)
             if book_id is not None
             else total_units
         )
@@ -47,7 +47,7 @@ class AccountRewards:
             unlocked = decision.granted
             if not unlocked and book_id is not None:
                 unlocked = (
-                    self._repo.find_success_generation(
+                    self._generasi.find_success_generation(
                         user_id=user.id, book_id=book_id, spoiler_level=level
                     )
                     is not None
@@ -61,7 +61,7 @@ class AccountRewards:
                 unlocked=unlocked,
             )
 
-        recent, _ = self._repo.list_transactions(user.id, page=1, limit=50)
+        recent, _ = self._buku_besar.list_transactions(user.id, page=1, limit=50)
         rewards = [
             row
             for row in recent
@@ -85,7 +85,7 @@ class AccountRewards:
     def list_transactions(
         self, user: UserPayload, *, page: int, limit: int
     ) -> PointTransactionPage:
-        rows, total = self._repo.list_transactions(user.id, page=page, limit=limit)
+        rows, total = self._buku_besar.list_transactions(user.id, page=page, limit=limit)
         return PointTransactionPage(
             items=[
                 PointTransactionRead(
@@ -114,7 +114,7 @@ class AccountRewards:
 
     def get_balance(self, user: UserPayload) -> int:
         """Saldo terkini dari `profiles.points`; `PROFILE_NOT_FOUND` bila tak ada."""
-        profile = self._repo.get_profile(user.id)
+        profile = self._profil.get_profile(user.id)
         if profile is None:
             raise RewardsError(404, "PROFILE_NOT_FOUND", "Profil tidak ditemukan.")
         return int(profile.get("points") or 0)

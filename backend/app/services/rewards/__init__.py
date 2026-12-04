@@ -7,7 +7,9 @@ Berisi seluruh alur poin:
 - `access` — rumus akses ulasan spoiler (fungsi murni).
 - `errors` — `RewardsError` dengan kode mesin yang sama dengan RPC database.
 - `repository` — `LedgerGateway` (`Protocol`), `SupabaseLedger` (pemanggil RPC
-  `apply_point_transaction`), dan `RewardsRepository`.
+  `apply_point_transaction`), dan repository per aggregate: `ProfilPoinRepository`,
+  `AturanRewardRepository`, `BukuBesarPoinRepository`,
+  `AktivitasRewardRepository`, `GenerasiUlasanRepository`, `SumberRewardRepository`.
 - `service` — `RewardsService`, orkestrasi reward aktivitas, penyesuaian admin,
   penagihan AI review, dan penagihan pesan Book Advisor.
 
