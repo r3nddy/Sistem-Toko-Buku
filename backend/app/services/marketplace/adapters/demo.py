@@ -30,9 +30,10 @@ Tidak ada berkas lain yang perlu disentuh, dan tidak ada tabel yang perlu diubah
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, urlsplit
 
 from app.services.marketplace.base import (
     FetchResult,
@@ -67,10 +68,18 @@ def _price_for(book_title: str, *, salt: str, multiplier: Decimal) -> Decimal:
 class DemoStoreAdapter(MarketplaceAdapter):
     """Induk adapter contoh. Subclass mengisi `slug`, `label`, dan pengalinya.
 
-    `fetch` di-override seluruhnya: tidak ada `httpx`, tidak ada `build_search_url`
-    yang dipanggil, tidak ada `parse`. Yang dihasilkan tetap `FetchResult` biasa,
-    sehingga service orkestrasi memperlakukannya sama seperti hasil scrape nyata —
-    itulah yang membuat demo ini menguji alur produksi, bukan jalur khusus.
+    Adapter ini **mematuhi kontrak** `MarketplaceAdapter`; yang diganti hanya
+    sumber datanya, bukan alurnya. `fetch` tetap milik induk, dan dua titik
+    variasi diisi di sini:
+
+    - `_load` — tidak memanggil jaringan sama sekali; mengembalikan halaman
+      kosong dengan URL pencarian sebagai sumber judul;
+    - `parse` — mengembalikan satu kandidat harga contoh yang deterministik.
+
+    Hasilnya tetap `FetchResult` biasa (`source="mock"`, tanpa URL, skor 0.0),
+    sehingga service orkestrasi memperlakukannya sama seperti hasil scrape
+    nyata — itulah yang membuat demo ini menguji alur produksi, bukan jalur
+    khusus.
     """
 
     #: Ditandai supaya `supported_marketplaces()` bisa menyaringnya keluar dari
@@ -90,13 +99,21 @@ class DemoStoreAdapter(MarketplaceAdapter):
     out_of_stock = False
 
     def build_search_url(self, keyword: str) -> str:
-        """URL yang dijamin tidak resolve; tidak pernah benar-benar dipanggil.
+        """URL yang dijamin tidak resolve; dipanggil induk, tidak pernah dikirim.
 
-        Kata kuncinya tetap di-escape seperti adapter sungguhan. Bukan karena ada
-        permintaan yang akan dikirim, melainkan karena URL mentah dengan `&` di
-        dalamnya adalah kebiasaan buruk yang cepat menular ke adapter berikutnya.
+        Kata kuncinya tetap di-escape seperti adapter sungguhan dan disimpan di
+        `?q=`, sehingga `parse` bisa membacanya kembali.
         """
         return f"https://{UNRESOLVABLE_HOST}/{self.slug}?q={quote_plus(keyword or '')}"
+
+    async def _load(self, client, target: str) -> tuple[str, str]:
+        """Tidak ada halaman yang dimuat: `client` sengaja tidak disentuh.
+
+        Mengembalikan teks kosong dan `target` apa adanya. Kontrak `_load`
+        ("kembalikan teks + URL akhir") tetap dipenuhi, jadi `fetch` induk
+        berjalan tanpa perubahan.
+        """
+        return "", target
 
     async def fetch(
         self,
@@ -106,26 +123,45 @@ class DemoStoreAdapter(MarketplaceAdapter):
         keyword: str,
         product_url: str | None = None,
     ) -> FetchResult:
-        """Hasilkan satu harga contoh tanpa menyentuh jaringan."""
-        return FetchResult(
-            marketplace=self.slug,
-            label=self.label,
-            title=f"{book_title} — contoh data",
+        """Jalankan alur induk, lalu koreksi dua hal pada hasilnya.
+
+        `parse` tidak pernah menerima judul buku, jadi harganya diturunkan di
+        sini dari `book_title` — itulah yang membuat harga stabil per buku
+        walaupun kata kunci pencariannya berubah. `url` dan `source` juga
+        dikoreksi: tidak ada halaman yang bisa dibuka (`None`), dan data contoh
+        harus terbaca sebagai data contoh (`"mock"`, ditegakkan CHECK
+        constraint `marketplace_prices`).
+        """
+        hasil = await super().fetch(
+            client, book_title=book_title, keyword=keyword, product_url=product_url
+        )
+        return replace(
+            hasil,
             price=_price_for(book_title, salt=self.slug, multiplier=self.multiplier),
-            # `None`, bukan URL palsu: tidak ada halaman yang bisa dibuka, jadi
-            # lebih baik tidak ada tautan sama sekali daripada tautan buntu.
             url=None,
-            seller=f"{self.label} (contoh)",
-            in_stock=not self.out_of_stock,
-            # Nol karena tidak ada judul yang benar-benar dicocokkan — bukan
-            # karena pencocokannya gagal. Bedanya penting saat membaca data.
-            match_score=0.0,
             source="mock",
         )
 
     def parse(self, text: str, page_url: str) -> list[_Candidate]:
-        """Tidak dipakai: `fetch` tidak pernah membaca halaman."""
-        raise NotImplementedError("Adapter contoh tidak membaca halaman.")
+        """Satu kandidat harga contoh, dibaca dari kata kunci di `page_url`.
+
+        `text` diabaikan — memang tidak ada halaman. Judulnya tidak diisi, jadi
+        `pick_best` melewati ambang kecocokan dan memberi skor 0.0: "tidak ada
+        judul yang dicocokkan", bukan "pencocokan gagal". Harga di sini hanya
+        agar `pick_best` punya angka; harga final ditetapkan `fetch` dari judul
+        buku.
+        """
+        keyword = parse_qs(urlsplit(page_url).query).get("q", [""])[0]
+        return [
+            _Candidate(
+                price=_price_for(keyword, salt=self.slug, multiplier=self.multiplier),
+                # `None`, bukan URL palsu: tidak ada halaman yang bisa dibuka, jadi
+                # lebih baik tidak ada tautan sama sekali daripada tautan buntu.
+                url=None,
+                seller=f"{self.label} (contoh)",
+                in_stock=not self.out_of_stock,
+            )
+        ]
 
 
 class DemoStoreAAdapter(DemoStoreAdapter):

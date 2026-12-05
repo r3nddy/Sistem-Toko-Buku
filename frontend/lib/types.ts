@@ -37,11 +37,15 @@ export type BookInput = {
 export type BookUpdate = Partial<BookInput>;
 
 /** Jenis pergerakan stok yang diterima `POST /inventory/adjust`. */
-export type StockMovementType = "Restok" | "Penjualan" | "Penyesuaian" | "Retur";
+export type StockMovementType =
+  | "Restok"
+  | "Penjualan"
+  | "Penyesuaian"
+  | "Retur";
 
 export type StockAdjustmentInput = {
   product_id: string;
-  /** Restok/Penjualan: jumlah perubahan; Penyesuaian/Retur: stok baru. */
+  /** Restok/Penjualan/Retur: jumlah barang (tanda diabaikan); Penyesuaian: stok baru. */
   quantity: number;
   type: StockMovementType;
   reason: string;
@@ -110,7 +114,12 @@ export type OrderStatus =
   | "cancelled"
   | "expired";
 
-export type PaymentStatus = "pending" | "success" | "failed" | "expired" | "refunded";
+export type PaymentStatus =
+  | "pending"
+  | "success"
+  | "failed"
+  | "expired"
+  | "refunded";
 
 export type OrderItemInput = {
   book_id: string;
@@ -199,7 +208,11 @@ export type PaymentStatusView =
   | "expired"
   | "refunded";
 
-export type PaymentProofStatus = "pending" | "approved" | "rejected" | "superseded";
+export type PaymentProofStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "superseded";
 
 export type PaymentProof = {
   id: string;
@@ -289,7 +302,10 @@ export type CartMergeInput = {
 };
 
 /** Jenis diskon; nilainya harus cocok dengan CHECK `ck_promos_discount_type` di DB. */
-export type PromoDiscountType = "Persentase" | "Potongan Tetap" | "Gratis Ongkir";
+export type PromoDiscountType =
+  | "Persentase"
+  | "Potongan Tetap"
+  | "Gratis Ongkir";
 
 /** Dihitung server dari `is_active` + rentang tanggal, bukan kolom tersimpan. */
 export type PromoStatus = "Aktif" | "Jadwal" | "Kadaluarsa" | "Nonaktif";
@@ -387,14 +403,23 @@ export type MarketplaceSlug =
 export type PriceSource = "admin_url" | "search" | "manual" | "mock";
 
 export type ValidationStatus = "valid" | "review" | "rejected";
-export type ProductMatchStatus = "match" | "likely_match" | "uncertain" | "mismatch";
+export type ProductMatchStatus =
+  | "match"
+  | "likely_match"
+  | "uncertain"
+  | "mismatch";
 export type PriceAssessment =
   | "fair"
   | "potential_outlier"
   | "extreme_low"
   | "extreme_high"
   | "insufficient_data";
-export type AIValidationStatus = "completed" | "fallback" | "unavailable" | "disabled" | "error";
+export type AIValidationStatus =
+  | "completed"
+  | "fallback"
+  | "unavailable"
+  | "disabled"
+  | "error";
 
 export type DetectedProductAttributes = {
   is_bundle: boolean;
@@ -510,9 +535,16 @@ export type MarketplaceSourceUpdate = {
 
 // --- AI Book Advisor Types ---
 export type ReadingLevel = "beginner" | "intermediate" | "advanced";
-export type PreferredStyle = "practical" | "theoretical" | "narrative" | "illustrative";
+export type PreferredStyle =
+  | "practical"
+  | "theoretical"
+  | "narrative"
+  | "illustrative";
 export type PreferredLength = "short" | "medium" | "long";
-export type ConversationState = "collecting_preferences" | "ready_to_recommend" | "showing_recommendations";
+export type ConversationState =
+  | "collecting_preferences"
+  | "ready_to_recommend"
+  | "showing_recommendations";
 
 export interface BookPreferences {
   interests: string[];
@@ -597,7 +629,6 @@ export interface AdvisorFeedbackRequest {
   feedback: "liked" | "not_relevant";
   reason?: string | null;
 }
-
 
 // --- Book Community (grup diskusi + chat) ---
 // Bentuk respons mengikuti `app/schemas/community.py`. Izin (`can_*`) dihitung

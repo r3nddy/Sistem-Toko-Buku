@@ -2,8 +2,9 @@
 
 Satu implementasi per kontrak di `app/services/base.py`:
 
-- `OrmMarketplaceSourceRepository` → `MarketplaceSourceRepository`
+- `OrmMarketplaceSourceRepository` → `KelolaSumberMarketplace` (baca + tulis)
 - `OrmMarketplacePriceRepository` → `MarketplacePriceRepository`
+  (`BacaSnapshotHarga` + `TambahSnapshotHarga`)
 
 Semuanya `async` karena memakai `AsyncSession` yang sama dengan jalur `books`.
 `flush()` dipakai (bukan `commit()`) supaya satu permintaan tetap satu transaksi:
@@ -24,7 +25,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.marketplace import MarketplacePrice, MarketplaceSource
-from app.services.base import MarketplacePriceRepository, MarketplaceSourceRepository
+from app.services.base import (
+    KelolaSumberMarketplace,
+    MarketplacePriceRepository,
+)
 
 #: Kolom snapshot yang boleh diisi pemanggil. `id` tidak ikut (dibuat database),
 #: tetapi `fetched_at` **ikut**: waktu diambilnya harga adalah fakta yang diketahui
@@ -45,7 +49,7 @@ _SNAPSHOT_COLUMNS = (
 )
 
 
-class OrmMarketplaceSourceRepository(MarketplaceSourceRepository):
+class OrmMarketplaceSourceRepository(KelolaSumberMarketplace):
     """Sumber harga marketplace lewat `AsyncSession` milik permintaan."""
 
     def __init__(self, db: AsyncSession) -> None:
@@ -61,7 +65,10 @@ class OrmMarketplaceSourceRepository(MarketplaceSourceRepository):
         return list(result.scalars().all())
 
     async def get(self, source_id: UUID) -> Any | None:
-        """Satu sumber berdasarkan id, atau `None`."""
+        """Satu sumber berdasarkan id, atau `None`.
+
+        Bukan bagian kontrak (ISP): hanya dipakai `update`/`delete` di class ini.
+        """
         return await self._db.get(MarketplaceSource, source_id)
 
     async def create(self, payload: Any) -> Any:
@@ -149,11 +156,6 @@ class OrmMarketplacePriceRepository(MarketplacePriceRepository):
         )
         result = await self._db.execute(stmt)
         return list(result.scalars().all())
-
-    async def add_snapshot(self, payload: Any) -> Any:
-        """Sisipkan satu titik harga; tidak pernah menimpa baris lama."""
-        [snapshot] = await self.add_snapshots([payload])
-        return snapshot
 
     async def add_snapshots(self, payloads: list[Any]) -> list[Any]:
         """Sisipkan banyak titik harga sekaligus dengan **satu** `flush()`.

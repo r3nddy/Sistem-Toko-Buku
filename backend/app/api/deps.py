@@ -17,14 +17,21 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, status
 
 from app.core.service_error import ServiceError
-from app.services.cart_service import CartService, cart_service
 from app.schemas.category import CategoryCreate, CategoryUpdate
 from app.schemas.promo import PromoCreate, PromoUpdate
+from app.services.cart_service import CartService, cart_service
 from app.services.category_service import category_service
-from app.services.kontrak_tabel import LayananKategori, LayananTabel
 from app.services.community.errors import CommunityError
-from app.services.dashboard_service import DashboardService, dashboard_service
-from app.services.inventory_service import InventoryService, inventory_service
+from app.container import dashboard_service
+from app.services.dashboard_service import DashboardService
+from app.services.inventory_service import (
+    BacaRiwayatStok,
+    BacaStokKritis,
+    InventoryServiceGabungan,
+    SesuaikanStok,
+    inventory_service,
+)
+from app.services.kontrak_tabel import LayananKategori, LayananTabel
 from app.services.order_service import OrderService, order_service
 from app.services.payment_service import PaymentService, payment_service
 from app.services.promo_service import promo_service
@@ -58,7 +65,7 @@ def get_promo_service() -> LayananTabel[PromoCreate, PromoUpdate]:
 def get_dashboard_service() -> DashboardService:
     return dashboard_service
 
-def get_inventory_service() -> InventoryService:
+def get_inventory_service() -> InventoryServiceGabungan:
     return inventory_service
 
 # ---------------------------------------------------------------------------
@@ -72,7 +79,12 @@ CartSvc = Annotated[CartService, Depends(get_cart_service)]
 CategorySvc = Annotated[LayananKategori[CategoryCreate, CategoryUpdate], Depends(get_category_service)]
 PromoSvc = Annotated[LayananTabel[PromoCreate, PromoUpdate], Depends(get_promo_service)]
 DashboardSvc = Annotated[DashboardService, Depends(get_dashboard_service)]
-InventorySvc = Annotated[InventoryService, Depends(get_inventory_service)]
+# ISP: setiap router hanya bergantung pada operasi yang ia panggil, bukan pada
+# facade konkret. `InventoryServiceGabungan` memenuhi ketiganya, jadi satu
+# provider cukup untuk ketiga anotasi.
+InventorySvc = Annotated[SesuaikanStok, Depends(get_inventory_service)]
+RiwayatStokSvc = Annotated[BacaRiwayatStok, Depends(get_inventory_service)]
+StokKritisSvc = Annotated[BacaStokKritis, Depends(get_inventory_service)]
 
 # ---------------------------------------------------------------------------
 # Error domain → HTTPException

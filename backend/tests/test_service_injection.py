@@ -18,11 +18,15 @@ import pytest
 
 from app.services.cart_service import CartService
 from app.services.dashboard_service import DashboardService
-from app.services.inventory_service import InventoryService
+from app.services.inventory_service import InventoryServiceGabungan
 from app.services.order_service import OrderService
 from app.services.payment_service import PaymentProofStorage, PaymentService
 
-SERVICES = [CartService, OrderService, PaymentService, DashboardService, InventoryService]
+# Kontrak inventori dipisah per operasi (ABC); facade yang dipakai router
+# adalah `InventoryServiceGabungan`. `DashboardService` tidak ada di sini: ia
+# memegang `RepositoriLaporan`, bukan klien langsung (DIP) — lihat tes khusus
+# di bawah.
+SERVICES = [CartService, OrderService, PaymentService, InventoryServiceGabungan]
 
 
 @pytest.mark.parametrize("service_cls", SERVICES)
@@ -45,6 +49,42 @@ def test_service_falls_back_to_the_module_client_when_none_is_given(service_cls,
     service = service_cls()
 
     assert service._client is sentinel
+
+
+def test_dashboard_service_uses_an_injected_report_repository():
+    """DIP: kebijakan laporan tidak menyentuh PostgREST; data datang dari kontrak."""
+    from app.domain.laporan import ItemPenjualan, PesananPenjualan
+    from tests.fakes.repositori_laporan import RepositoriLaporanInMemory
+
+    repositori = RepositoriLaporanInMemory(
+        [
+            PesananPenjualan(
+                id="o-1",
+                tanggal="2026-06-01T09:00:00+00:00",
+                status="paid",
+                total=100_000,
+                item=(ItemPenjualan("Fiksi", 50_000, 2),),
+            ),
+            PesananPenjualan(
+                id="o-2",
+                tanggal="2026-06-01T09:00:00+00:00",
+                status="cancelled",
+                total=999_999,
+            ),
+        ],
+        stok_kritis=3,
+        pelanggan_aktif=4,
+    )
+
+    summary = DashboardService(repositori).get_summary()
+
+    assert summary == {
+        "total_omset": 100_000.0,
+        "total_orders": 1,
+        "total_books_sold": 2,
+        "active_customers": 4,
+        "low_stock_count": 3,
+    }
 
 
 def test_cart_service_uses_the_injected_client():
