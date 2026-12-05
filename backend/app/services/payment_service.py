@@ -23,7 +23,10 @@ Pemisahan tanggung jawab (SRP):
 
 - `payment_views.py` — bentuk respons dan pemetaan status (murni, tanpa DB).
 - `payment_storage.py` — bucket Storage bukti pembayaran.
-- modul ini — alur bisnis pembayaran + akses tabel `payments`/`payment_proofs`.
+- `payment_repository.py` — seluruh akses tabel `payments`/`payment_proofs`/
+  `orders` dan penulisan audit log.
+- modul ini — aturan bisnis pembayaran: urutan status, kepemilikan, dan
+  keputusan admin. Tidak ada rantai query PostgREST di sini.
 
 Modul ini **tidak** mengimpor FastAPI; kegagalan dilempar sebagai
 `PaymentError` (`ServiceError`) dan diterjemahkan layer API.
@@ -42,24 +45,19 @@ from postgrest.exceptions import APIError
 from app.core import uploads
 from app.core.service_error import ServiceError
 from app.core.supabase import supabase_admin
-from app.schemas.order import OrderResponse
 from app.schemas.payment import (
     PaymentAdminListItem,
     PaymentDetailRead,
     PaymentRead,
     PaymentStatusView,
 )
-from app.services.order_views import serialize_order
+from app.services.payment_repository import (
+    UNIQUE_VIOLATION,
+    PaymentAuditLog,
+    PaymentRepository,
+)
 from app.services.payment_storage import PaymentProofStorage
-from app.services.payment_views import (
-    current_proof as _current_proof,
-)
-from app.services.payment_views import (
-    serialize_payment as _serialize_payment,
-)
-from app.services.payment_views import (
-    status_view,
-)
+from app.services.payment_views import PaymentPresenter, status_view
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +70,7 @@ __all__ = [
 ]
 
 #: Kode pelanggaran UNIQUE PostgreSQL (dua bukti `pending` bersamaan).
-_UNIQUE_VIOLATION = "23505"
+_UNIQUE_VIOLATION = UNIQUE_VIOLATION
 
 
 class PaymentError(ServiceError):
@@ -91,18 +89,29 @@ def _conflict(detail: str) -> PaymentError:
     return PaymentError(detail, HTTPStatus.CONFLICT)
 
 
-def _is_payment_migration_missing(error: Exception) -> bool:
-    """Kolom `current_proof_id` tidak ada → migrasi `20261024_13` belum ada di DB ini."""
-    text = str(error)
-    return "current_proof_id" in text and ("42703" in text or "does not exist" in text)
-
-
+def _migration_missing() -> PaymentError:
+    return PaymentError(
+        "Kolom verifikasi pembayaran belum tersedia. Jalankan migrasi 20261024_13.",
+        HTTPStatus.SERVICE_UNAVAILABLE,
+    )
 
 
 class PaymentService:
+    """Aturan bisnis pembayaran; data dan berkas ditangani kolaborator.
+
+    `repository`/`audit` dapat disuntikkan untuk pengujian. Tanpa argumen,
+    keduanya membaca `supabase_admin` **saat dipanggil**, sehingga singleton
+    tetap mengikuti global modul yang diganti tes.
+    """
 
     def __init__(
-        self, client: Any | None = None, storage: PaymentProofStorage | None = None
+        self,
+        client: Any | None = None,
+        storage: PaymentProofStorage | None = None,
+        *,
+        repository: PaymentRepository | None = None,
+        audit: PaymentAuditLog | None = None,
+        presenter: PaymentPresenter | None = None,
     ) -> None:
         # Klien disuntikkan agar tes tidak perlu mem-patch global modul. `None`
         # berarti "baca `supabase_admin` saat dipanggil": singleton sudah
@@ -114,6 +123,9 @@ class PaymentService:
         self._storage = storage or PaymentProofStorage(
             client_factory=lambda: self._client
         )
+        self._repo = repository or PaymentRepository(lambda: self._client)
+        self._audit_log = audit or PaymentAuditLog(lambda: self._client)
+        self._presenter = presenter or PaymentPresenter()
 
     @property
     def _client(self) -> Any:
@@ -121,22 +133,6 @@ class PaymentService:
 
     def _signed_urls(self, paths: list[str]) -> dict[str, str | None]:
         return self._storage.signed_urls(paths)
-
-    def _proofs_for(self, payment_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
-        """Bukti untuk sekumpulan pembayaran, dikelompokkan per `payment_id`."""
-        if not payment_ids:
-            return {}
-        res = (
-            self._client.table("payment_proofs")
-            .select("*")
-            .in_("payment_id", payment_ids)
-            .order("uploaded_at", desc=True)
-            .execute()
-        )
-        grouped: dict[str, list[dict[str, Any]]] = {}
-        for row in res.data or []:
-            grouped.setdefault(row["payment_id"], []).append(row)
-        return grouped
 
     def _audit(
         self,
@@ -146,115 +142,47 @@ class PaymentService:
         actor_role: str,
         **details: Any,
     ) -> None:
-        """Catat aksi penting. Kegagalan audit tidak membatalkan aksi bisnis yang
-        sudah tersimpan, tetapi selalu tercatat di log server."""
-        try:
-            self._client.table("payment_audit_logs").insert({
-                "payment_id": payment["id"],
-                "order_id": payment["order_id"],
-                "proof_id": details.get("proof_id"),
-                "action": action,
-                "actor_id": actor_id,
-                "actor_role": actor_role,
-                "details": {k: v for k, v in details.items() if k != "proof_id"},
-            }).execute()
-        except Exception:
-            logger.exception(
-                "Gagal mencatat audit pembayaran %s (%s)", payment["id"], action
-            )
+        """Catat aksi penting; kegagalan audit tidak membatalkan aksi bisnis."""
+        self._audit_log.record(payment, action, actor_id, actor_role, **details)
 
     # ---------------------------------------------------------------- pembacaan
 
-    def _order(self, order_id: str) -> dict[str, Any] | None:
-        res = (
-            self._client.table("orders")
-            .select("*, items:order_items(*), payments(*)")
-            .eq("id", order_id)
-            .single()
-            .execute()
-        )
-        return res.data or None
+    def _require_owned_order(self, order_id: str, user_id: str) -> dict[str, Any]:
+        """Pesanan milik `user_id`; pesanan orang lain dilaporkan 404."""
+        order = self._repo.order(order_id)
+        if not order or order.get("user_id") != user_id:
+            raise _not_found()
+        return order
 
-    def _payment_of_order(self, order_id: str) -> dict[str, Any] | None:
-        res = (
-            self._client.table("payments")
-            .select("*")
-            .eq("order_id", order_id)
-            .order("created_at", desc=True)
-            .limit(1)
-            .execute()
-        )
-        return (res.data or [None])[0]
+    def _require_payment_of_order(self, order_id: str) -> dict[str, Any]:
+        payment = self._repo.payment_of_order(order_id)
+        if not payment:
+            raise _not_found()
+        return payment
 
-    def _proofs(self, payment_id: str) -> list[dict[str, Any]]:
-        """Bukti satu pembayaran; DB lama tanpa migrasi diperlakukan sebagai kosong."""
-        try:
-            return self._proofs_for([payment_id]).get(payment_id, [])
-        except Exception as exc:
-            if not _is_payment_migration_missing(exc):
-                raise
-            return []
+    def _require_payment(self, payment_id: str) -> dict[str, Any]:
+        payment = self._repo.payment(payment_id)
+        if not payment:
+            raise _not_found()
+        return payment
 
     def get_for_owner(self, order_id: str, user_id: str) -> PaymentRead:
         """Pembayaran milik `user_id`; pesanan orang lain dilaporkan 404."""
-        order = self._order(order_id)
-        if not order or order.get("user_id") != user_id:
-            raise _not_found()
-        payment = self._payment_of_order(order_id)
-        if not payment:
-            raise _not_found()
-        proofs = self._proofs(payment["id"])
+        self._require_owned_order(order_id, user_id)
+        payment = self._require_payment_of_order(order_id)
+        proofs = self._repo.proofs(payment["id"])
         urls = self._signed_urls([row["storage_path"] for row in proofs])
-        return _serialize_payment(payment, proofs, urls)
+        return self._presenter.payment(payment, proofs, urls)
 
     def list_for_admin(
         self, page: int, limit: int, status_filter: PaymentStatusView | None, search: str | None
     ) -> tuple[list[PaymentAdminListItem], int]:
         """Daftar pembayaran untuk dashboard admin, filter di database."""
-        query = self._client.table("payments").select(
-            "*, order:orders!inner(order_number, created_at, status, shipping_address, total)",
-            count="exact",
+        rows, total = self._repo.list_admin_page(
+            page=page, limit=limit, status_filter=status_filter, search=search
         )
-        # `under_review`, `rejected`, ... adalah turunan; di database cukup
-        # filter kolom status lalu saring "punya bukti pending" di memori untuk
-        # under_review (jumlah baris per halaman kecil).
-        if status_filter in ("paid", "expired", "refunded"):
-            query = query.eq("status", {"paid": "success"}.get(status_filter, status_filter))
-        elif status_filter == "rejected":
-            query = query.eq("status", "failed")
-        elif status_filter == "pending":
-            query = query.eq("status", "pending")
-
-        query = query.order("created_at", desc=True)
-        if not search:
-            offset = (page - 1) * limit
-            query = query.range(offset, offset + limit - 1)
-        res = query.execute()
-        rows = res.data or []
-        total = res.count if res.count is not None else len(rows)
-
-        proofs = self._proofs_for([row["id"] for row in rows])
-        items: list[PaymentAdminListItem] = []
-        for row in rows:
-            order = row.get("order") or {}
-            current = _current_proof(row, proofs.get(row["id"], []))
-            view = status_view(row, current.get("status") if current else None)
-            if status_filter and view != status_filter:
-                continue
-            address = order.get("shipping_address") or {}
-            customer = address.get("customer") if isinstance(address, dict) else {}
-            items.append(PaymentAdminListItem(
-                id=row["id"],
-                order_id=row["order_id"],
-                order_number=order.get("order_number"),
-                customer_name=(customer or {}).get("name") or address.get("recipient_name"),
-                order_created_at=order.get("created_at"),
-                amount=float(row.get("amount") or 0),
-                payment_method=row.get("method"),
-                status=view,
-                order_status=order.get("status") or "pending",
-                proof_uploaded_at=current.get("uploaded_at") if current else None,
-            ))
+        proofs = self._repo.proofs_for([row["id"] for row in rows])
+        items = self._presenter.admin_list_items(rows, proofs, status_filter)
 
         if search:
             needle = search.lower()
@@ -270,28 +198,14 @@ class PaymentService:
         return items, total
 
     def get_for_admin(self, payment_id: str) -> PaymentDetailRead:
-        res = self._client.table("payments").select("*").eq("id", payment_id).single().execute()
-        payment = res.data
-        if not payment:
-            raise _not_found()
-        order = self._order(payment["order_id"])
+        payment = self._require_payment(payment_id)
+        order = self._repo.order(payment["order_id"])
         if not order:
             raise _not_found()
-        proofs = self._proofs(payment["id"])
+        proofs = self._repo.proofs(payment["id"])
         urls = self._signed_urls([row["storage_path"] for row in proofs])
-        order_payments = order.get("payments") or [payment]
-        serialized = serialize_order(
-            order, order.get("items") or [], order_payments[0], client=self._client
-        )
-        return PaymentDetailRead(
-            payment=_serialize_payment(payment, proofs, urls),
-            order=OrderResponse(**serialized),
-            order_status=order.get("status") or "pending",
-            buyer={
-                "name": serialized.get("customer_name"),
-                "email": serialized.get("customer_email"),
-                "phone": serialized.get("customer_phone"),
-            },
+        return self._presenter.payment_detail(
+            payment, order, proofs, urls, client=self._client
         )
 
     # ---------------------------------------------------------------- penulisan
@@ -308,18 +222,14 @@ class PaymentService:
 
         Status akhirnya selalu `pending` (under_review) — tidak pernah `success`.
         """
-        order = self._order(order_id)
-        if not order or order.get("user_id") != user_id:
-            raise _not_found()
-
-        payment = self._payment_of_order(order_id)
-        if not payment:
-            raise _not_found()
+        self._require_owned_order(order_id, user_id)
+        payment = self._require_payment_of_order(order_id)
 
         # Bukti `pending` yang masih terbuka berarti admin sedang memeriksa;
         # unggahan kedua hanya akan membuat dua bukti bersaing.
         current_view = status_view(
-            payment, "pending" if self._current_pending_proof(payment) else None
+            payment,
+            "pending" if self._repo.current_pending_proof(payment) else None,
         )
         if current_view == "under_review":
             raise _conflict("Bukti pembayaran sedang diperiksa admin. Tunggu keputusannya.")
@@ -351,15 +261,13 @@ class PaymentService:
 
         # Bukti lama milik pembayaran yang sama digantikan; riwayat tetap utuh.
         try:
-            self._client.table("payment_proofs").update({"status": "superseded"}).eq(
-                "payment_id", payment["id"]
-            ).eq("status", "pending").execute()
+            self._repo.supersede_pending_proofs(payment["id"])
         except Exception:  # noqa: BLE001 - belum ada bukti lama = tidak ada yang diganti
             logger.debug("Tidak ada bukti pending sebelumnya untuk %s", order_id)
 
         was_rejected = payment.get("status") == "failed"
         try:
-            new_proof = self._client.table("payment_proofs").insert({
+            new_proof = self._repo.insert_proof({
                 "payment_id": payment["id"],
                 "order_id": order_id,
                 "storage_path": storage_path,
@@ -368,7 +276,7 @@ class PaymentService:
                 "file_size": len(file_bytes),
                 "uploaded_by": user_id,
                 "status": "pending",
-            }).execute().data[0]
+            })
         except APIError as exc:
             if _UNIQUE_VIOLATION in str(exc):
                 raise _conflict("Bukti pembayaran lain sedang diperiksa admin.") from None
@@ -376,27 +284,12 @@ class PaymentService:
 
         try:
             # Compare-and-set: hanya mengubah baris yang masih boleh menerima bukti.
-            updated = (
-                self._client.table("payments")
-                .update({
-                    "status": "pending",
-                    "current_proof_id": new_proof["id"],
-                    "verified_by": None,
-                    "verified_at": None,
-                    "rejection_reason": None,
-                    "updated_at": datetime.now(UTC).isoformat(),
-                })
-                .eq("id", payment["id"])
-                .in_("status", ["pending", "failed"])
-                .execute()
-                .data
+            updated = self._repo.mark_received(
+                payment["id"], new_proof["id"], datetime.now(UTC).isoformat()
             )
         except APIError as exc:
             if "42703" in str(exc) or "current_proof_id" in str(exc):
-                raise PaymentError(
-                    "Kolom verifikasi pembayaran belum tersedia. Jalankan migrasi 20261024_13.",
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                ) from exc
+                raise _migration_missing() from exc
             raise
         if not updated:
             # Balapan dengan admin/penghapusan: buang berkas yatim.
@@ -415,8 +308,10 @@ class PaymentService:
 
     def approve(self, payment_id: str, admin_id: str) -> PaymentRead:
         """Konfirmasi pembayaran. Nominal wajib sama dengan total tagihan."""
-        payment = self._payment(payment_id)
-        order_total = self._order_total(payment["order_id"])
+        payment = self._require_payment(payment_id)
+        order_total = self._repo.order_total(payment["order_id"])
+        if order_total is None:
+            raise _not_found()
         if abs(float(payment.get("amount") or 0) - order_total) > 0.01:
             raise _conflict(
                 "Nominal pembayaran tidak sama dengan total tagihan pesanan. Periksa ulang."
@@ -445,7 +340,7 @@ class PaymentService:
         if len(reason) < 10:
             raise PaymentError("Alasan penolakan minimal 10 karakter.")
 
-        payment = self._payment(payment_id)
+        payment = self._require_payment(payment_id)
         now = datetime.now(UTC).isoformat()
         return self._decide(
             payment,
@@ -484,86 +379,26 @@ class PaymentService:
         yang kalah mendapat 409.
         """
         payment_id = payment["id"]
-        current = self._current_pending_proof(payment)
+        current = self._repo.current_pending_proof(payment)
         if not current:
             raise _conflict("Tidak ada bukti pembayaran yang menunggu verifikasi.")
 
-        if not self._update_payment_decision(payment_id, payment_changes):
+        try:
+            updated = self._repo.update_decision(payment_id, payment_changes)
+        except APIError as exc:
+            if "42703" in str(exc):
+                raise _migration_missing() from exc
+            raise
+        if not updated:
             raise _conflict("Pembayaran ini sudah diproses. Muat ulang halaman.")
 
-        decided = (
-            self._client.table("payment_proofs")
-            .update(proof_changes)
-            .eq("id", current["id"])
-            .eq("status", "pending")
-            .execute()
-            .data
-        )
-        if not decided:
-            logger.warning("Bukti %s sudah berubah saat %s %s", current["id"], audit_action, payment_id)
+        if not self._repo.mark_pending_proof(current["id"], proof_changes):
+            logger.warning(
+                "Bukti %s sudah berubah saat %s %s", current["id"], audit_action, payment_id
+            )
 
         self._audit(payment, audit_action, admin_id, "admin", proof_id=current["id"], **audit_details)
         return self.get_for_admin(payment_id).payment
-
-    # ------------------------------------------------------------------ helpers
-
-    def _payment(self, payment_id: str) -> dict[str, Any]:
-        res = self._client.table("payments").select("*").eq("id", payment_id).single().execute()
-        if not res.data:
-            raise _not_found()
-        return res.data
-
-    def _order_total(self, order_id: str) -> float:
-        res = self._client.table("orders").select("total").eq("id", order_id).single().execute()
-        if not res.data:
-            raise _not_found()
-        return float(res.data.get("total") or 0)
-
-    def _current_pending_proof(self, payment: dict[str, Any]) -> dict[str, Any] | None:
-        """Bukti yang menunggu review: hanya baris berstatus `pending`.
-
-        Tidak memakai `current_proof_id` sebagai syarat — pointer bisa basi;
-        unique index parsial menjamin maksimal satu baris `pending`.
-        """
-        try:
-            res = (
-                self._client.table("payment_proofs")
-                .select("*")
-                .eq("payment_id", payment["id"])
-                .eq("status", "pending")
-                .order("uploaded_at", desc=True)
-                .limit(1)
-                .execute()
-            )
-        except Exception as exc:
-            if not _is_payment_migration_missing(exc):
-                raise
-            return None
-        return (res.data or [None])[0]
-
-    def _update_payment_decision(self, payment_id: str, data: dict[str, Any]) -> bool:
-        """Tulis keputusan admin dengan compare-and-set; `False` bila sudah diproses.
-
-        Jika kolom `verified_*`/`rejection_reason` belum ada (migrasi belum
-        dijalankan), pesan menyebut migrasinya alih-alih error 500 mentah.
-        """
-        try:
-            updated = (
-                self._client.table("payments")
-                .update(data)
-                .eq("id", payment_id)
-                .eq("status", "pending")
-                .execute()
-                .data
-            )
-        except APIError as exc:
-            if "42703" in str(exc):
-                raise PaymentError(
-                    "Kolom verifikasi pembayaran belum tersedia. Jalankan migrasi 20261024_13.",
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                ) from exc
-            raise
-        return bool(updated)
 
 
 payment_service = PaymentService()
