@@ -1,10 +1,24 @@
-"""Kontrak penyimpanan baris untuk kategori dan promo."""
+"""Kontrak penyimpanan baris untuk kategori dan promo.
+
+Kontrak "tidak ditemukan" sengaja diputuskan **di sini**, bukan per subclass.
+Pemanggil hanya memegang `RepositoriTabel`, jadi repository mana pun yang
+disuntikkan harus menjawab dengan cara yang sama: ID yang tidak ada →
+`None`. Sebelumnya `RepositoriKategori` memakai `.single()` sehingga
+melempar `APIError` PostgREST, sedangkan `RepositoriPromo` mengembalikan
+`None` — dua implementasi kontrak yang sama dengan perilaku berbeda (pelanggaran
+LSP). Lihat `docs/solid/03-liskov-substitution.md`.
+"""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any
 
+from postgrest.exceptions import APIError
+
 Baris = dict[str, Any]
+
+#: Kode PostgREST/PGRST116: `single()`/`.maybe_single()` mendapat 0 atau >1 baris.
+_KODE_TANPA_BARIS = "PGRST116"
 
 
 class RepositoriTabel(ABC):
@@ -16,7 +30,14 @@ class RepositoriTabel(ABC):
 
     @abstractmethod
     def ambil(self, kolom: str, identitas: str) -> Baris | None:
-        """Baca detail sesuai semantik tabel."""
+        """Baca satu baris berdasarkan ID.
+
+        Kontrak postcondition (berlaku untuk **semua** implementasi):
+
+        - baris ada → kembalikan baris;
+        - baris tidak ada → kembalikan `None`, jangan melempar;
+        - kegagalan lain (jaringan, izin) → boleh melempar apa adanya.
+        """
 
     @abstractmethod
     def tambah(self, data: Baris) -> list[Baris]:
@@ -32,10 +53,24 @@ class RepositoriTabel(ABC):
 
 
 class RepositoriSupabase(RepositoriTabel):
-    """Operasi PostgREST bersama; pembacaan detail ditentukan per tabel."""
+    """Operasi PostgREST bersama untuk semua tabel.
+
+    `ambil` konkret di sini: kontrak "tidak ada → `None`" sama untuk setiap
+    tabel, jadi tidak ada lagi yang perlu ditimpa subclass.
+    """
 
     def __init__(self, tabel: Callable[[], Any]) -> None:
         self._tabel = tabel
+
+    def ambil(self, kolom: str, identitas: str) -> Baris | None:
+        try:
+            return self._tabel().select(kolom).eq("id", identitas).single().execute().data
+        except APIError as exc:
+            # `single()` melempar PGRST116 bila tidak ada baris. Itu "tidak ada",
+            # bukan kegagalan, jadi diterjemahkan ke `None` sesuai kontrak.
+            if exc.code == _KODE_TANPA_BARIS:
+                return None
+            raise
 
     def daftar(self, kolom: str, urutan: str, menurun: bool) -> list[Baris]:
         return self._tabel().select(kolom).order(urutan, desc=menurun).execute().data or []
@@ -51,13 +86,8 @@ class RepositoriSupabase(RepositoriTabel):
 
 
 class RepositoriKategori(RepositoriSupabase):
-    def ambil(self, kolom: str, identitas: str) -> Baris | None:
-        """Pertahankan error PostgREST bila single tidak menemukan satu baris."""
-        return self._tabel().select(kolom).eq("id", identitas).single().execute().data
+    """Repository `categories` — perilaku `ambil` diwarisi dari kontrak."""
 
 
 class RepositoriPromo(RepositoriSupabase):
-    def ambil(self, kolom: str, identitas: str) -> Baris | None:
-        """Kembalikan None bila promo tidak ditemukan."""
-        rows = self._tabel().select(kolom).eq("id", identitas).execute().data
-        return rows[0] if rows else None
+    """Repository `promos` — perilaku `ambil` diwarisi dari kontrak."""

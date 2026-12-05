@@ -108,18 +108,9 @@ class PromoService(SupabaseTableService, LayananTabel[PromoCreate, PromoUpdate])
         """Delegasikan ke `PromoView` — numeric jadi float, tambah `status`."""
         return PromoView(row).to_dict()
 
-    def get_by_id(self, promo_id: str) -> dict[str, Any] | None:
-        """Satu promo; `None` bila tidak ada.
-
-        Berbeda dari kategori: di sini baris kosong **bukan** error, melainkan
-        mengembalikan `None`. Itulah sebabnya method ini abstract di induk.
-        """
-        row = self._repositori.ambil(self.COLUMNS, promo_id)
-        return self._serialize(row) if row is not None else None
-
     # --- Override + super() -------------------------------------------
 
-    def update(self, promo_id: str, payload: PromoUpdate) -> dict[str, Any]:
+    def update(self, identitas: str, payload: PromoUpdate) -> dict[str, Any]:
         """Perbarui promo, dengan validasi rentang tanggal setelah patch.
 
         Override ini menambah aturan bisnis **di atas** kerangka induk, lalu
@@ -127,9 +118,9 @@ class PromoService(SupabaseTableService, LayananTabel[PromoCreate, PromoUpdate])
         boleh dikirim salah satu saja, validasinya memakai gabungan nilai lama
         dan patch.
         """
-        current = self.get_by_id(promo_id)
+        current = self.get_by_id(identitas)
         if not current:
-            raise PromoNotFound(f"Promo dengan ID {promo_id} tidak ditemukan.")
+            raise PromoNotFound(f"Promo dengan ID {identitas} tidak ditemukan.")
 
         changes = payload.model_dump(mode="json", exclude_unset=True)
         if not changes:
@@ -140,12 +131,12 @@ class PromoService(SupabaseTableService, LayananTabel[PromoCreate, PromoUpdate])
         if str(end) < str(start):
             raise KesalahanKatalog("Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.")
 
-        return super().update(promo_id, payload)
+        return super().update(identitas, payload)
 
-    def _before_delete(self, promo_id: str) -> None:
+    def _before_delete(self, identitas: str) -> None:
         """Hook dari induk: promo yang tidak ada tidak boleh dihapus diam-diam."""
-        if not self.get_by_id(promo_id):
-            raise PromoNotFound(f"Promo dengan ID {promo_id} tidak ditemukan.")
+        if not self.get_by_id(identitas):
+            raise PromoNotFound(f"Promo dengan ID {identitas} tidak ditemukan.")
 
 
 promo_service = PromoService()

@@ -28,6 +28,10 @@ def operasi_katalog(pesan: str, *, validasi_langsung: bool = False) -> Iterator[
     try:
         yield
     except KesalahanKatalog:
+        # Termasuk `EntriTidakDitemukan`: status 404 dan pesannya sudah final,
+        # tidak boleh dibungkus menjadi "Gagal memperbarui ...: ..." berstatus 400.
+        # Pemanggil menaruh `*_checked` di dalam blok ini, jadi aturan itu harus
+        # berlaku di sini.
         raise
     except SERVICE_ERRORS as exc:
         detail = str(exc) if validasi_langsung and isinstance(exc, ValueError) else f"{pesan}: {exc}"

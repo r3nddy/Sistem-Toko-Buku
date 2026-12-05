@@ -185,7 +185,11 @@ def test_duplicate_promo_code_returns_400():
 def test_patch_missing_promo_returns_404():
     as_staff()
     with patch("app.services.promo_service.supabase_admin") as sb:
-        sb.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[])
+        # Repository memakai `.single()`; PGRST116 adalah cara PostgREST
+        # memberi tahu "tidak ada baris" — diterjemahkan ke 404, bukan 400.
+        sb.table.return_value.select.return_value.eq.return_value.single.return_value.execute.side_effect = APIError(
+            {"code": "PGRST116", "message": "JSON object requested, multiple (or no) rows returned"}
+        )
         res = client.patch(f"/api/v1/promos/{PROMO_ID}", json={"is_active": False})
 
     assert res.status_code == 404
@@ -195,8 +199,8 @@ def test_patch_swapping_dates_that_invert_the_range_is_rejected():
     """Patching only `start_date` past the stored `end_date` must not be written."""
     as_staff()
     with patch("app.services.promo_service.supabase_admin") as sb:
-        sb.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(
-            data=[promo_row(end_date=(TODAY + timedelta(days=1)).isoformat())]
+        sb.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value = MagicMock(
+            data=promo_row(end_date=(TODAY + timedelta(days=1)).isoformat())
         )
         res = client.patch(
             f"/api/v1/promos/{PROMO_ID}",

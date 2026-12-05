@@ -6,9 +6,10 @@ di layer API (`require_admin`). Service ini hanya menerjemahkan DTO ke operasi
 tabel.
 
 Service ini mewarisi `SupabaseTableService` (`app/services/base.py`), jadi
-`get_all`/`create`/`update`/`delete` tidak ditulis ulang di sini — hanya tiga
-implementasi yang memang khas `categories` yang diisi: urutan (`name`), bentuk
-respons (baris apa adanya), dan semantik "tidak ada" (`.single()` melempar error).
+`get_all`/`create`/`update`/`delete`/`get_by_id` tidak ditulis ulang di sini —
+hanya dua implementasi yang memang khas `categories` yang diisi: urutan
+(`name`) dan bentuk respons (baris apa adanya). Semantik "tidak ada" sama
+dengan semua tabel: `get_by_id` mengembalikan `None`.
 """
 
 from typing import Any
@@ -16,6 +17,7 @@ from typing import Any
 from app.core.supabase import supabase_admin
 from app.schemas.category import CategoryCreate, CategoryUpdate
 from app.services.base import SupabaseTableService
+from app.services.kesalahan_katalog import EntriTidakDitemukan
 from app.services.kontrak_tabel import LayananKategori
 from app.services.repositori_tabel import RepositoriKategori
 
@@ -45,23 +47,51 @@ class CategoryService(SupabaseTableService, LayananKategori[CategoryCreate, Cate
         """Baris kategori dikembalikan apa adanya — tidak ada nilai turunan."""
         return row
 
-    def get_by_id(self, category_id: str) -> dict[str, Any] | None:
-        """Satu kategori; `None` bila tidak ada.
-
-        Memakai `.single()` sehingga PostgREST melempar error ketika barisnya
-        kosong — perilaku ini dipertahankan persis seperti sebelumnya.
-        """
-        return self._repositori.ambil(self.COLUMNS, category_id)
-
-    def update(self, category_id: str, payload: CategoryUpdate) -> dict[str, Any]:
+    def update(self, identitas: str, payload: CategoryUpdate) -> dict[str, Any]:
         """Perubahan parsial: field yang bernilai `None` tidak ikut dikirim.
 
         Sengaja di-override (bukan memakai kerangka induk yang memakai
         `exclude_unset`) karena kontrak API kategori selama ini memperlakukan
         `null` sebagai "jangan ubah".
+
+        LSP: postcondition sama dengan `PromoService.update` (kontrak
+        `LayananTabel`). ID tidak ada memunculkan `EntriTidakDitemukan` sebelum
+        menulis, dan patch kosong mengembalikan baris lama tanpa query tulis.
         """
+        current = self._pastikan_ada(identitas)
         update_data = {k: v for k, v in payload.model_dump().items() if v is not None}
-        return self._repositori.ubah(category_id, update_data)
+        if not update_data:
+            return current
+        return self._serialize(self._repositori.ubah(identitas, update_data))
+
+    def _before_delete(self, identitas: str) -> None:
+        """Hook induk: kategori yang tidak ada tidak boleh "berhasil" dihapus (LSP)."""
+        self._pastikan_ada(identitas)
+
+    # --- Aturan "kategori harus ada" — satu tempat, bukan salinan per router --
+
+    def _pastikan_ada(self, category_id: str) -> dict[str, Any]:
+        """Baris kategori, atau `EntriTidakDitemukan` (diterjemahkan 404 oleh `main.py`)."""
+        row = self.get_by_id(category_id)
+        if not row:
+            raise EntriTidakDitemukan(f"Kategori dengan ID {category_id} tidak ditemukan.")
+        return row
+
+    def update_checked(self, category_id: str, payload: CategoryUpdate) -> dict[str, Any]:
+        """Alias `update`; pemeriksaan 404 kini milik `update` sendiri (LSP)."""
+        return self.update(category_id, payload)
+
+    def delete_checked(self, category_id: str) -> dict[str, Any]:
+        """Seperti `delete`, tetapi 404 bila tidak ada; kembalikan baris yang dihapus.
+
+        Baris lama dikembalikan karena respons router menyebut nama kategori
+        yang dihapus.
+        """
+        existing = self._pastikan_ada(category_id)
+        # Langsung ke repositori: `delete()` akan memanggil `_before_delete`,
+        # yang membaca baris yang sama sekali lagi.
+        self._repositori.hapus(category_id)
+        return existing
 
 
 category_service = CategoryService()

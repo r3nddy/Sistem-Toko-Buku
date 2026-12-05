@@ -5,10 +5,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 
 from app.api.deps import CategorySvc
-from app.services.kesalahan_katalog import EntriTidakDitemukan, operasi_katalog
 from app.core.security import UserPayload, require_admin
 from app.schemas.category import CategoryCreate, CategoryResponse, CategoryUpdate
 from app.schemas.common import ApiResponse
+from app.services.kesalahan_katalog import EntriTidakDitemukan, operasi_katalog
 
 router = APIRouter(prefix="/categories", tags=["Kategori"])
 
@@ -57,12 +57,9 @@ async def update_category(
     current_user: Annotated[UserPayload, Depends(require_admin)],
     service: CategorySvc,
 ):
-    existing = service.get_by_id(category_id)
-    if not existing:
-        raise EntriTidakDitemukan(f"Kategori dengan ID {category_id} tidak ditemukan.")
-
+    # Pemeriksaan "ada" ada di service; `_checked` melempar `EntriTidakDitemukan`.
     with operasi_katalog("Gagal memperbarui kategori"):
-        updated = service.update(category_id, payload)
+        updated = service.update_checked(category_id, payload)
         return ApiResponse(
             sukses=True,
             pesan="Kategori berhasil diperbarui.",
@@ -76,12 +73,9 @@ async def delete_category(
     current_user: Annotated[UserPayload, Depends(require_admin)],
     service: CategorySvc,
 ):
-    existing = service.get_by_id(category_id)
-    if not existing:
-        raise EntriTidakDitemukan(f"Kategori dengan ID {category_id} tidak ditemukan.")
-
+    # Pemeriksaan "ada" ada di service; `_checked` melempar `EntriTidakDitemukan`.
     with operasi_katalog("Gagal menghapus kategori (mungkin masih digunakan pada produk)"):
-        service.delete(category_id)
+        existing = service.delete_checked(category_id)
         return ApiResponse(
             sukses=True,
             pesan=f"Kategori '{existing.get('name')}' berhasil dihapus.",
