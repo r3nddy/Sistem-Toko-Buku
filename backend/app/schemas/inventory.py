@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+#: Daftar jenis yang sama harus ada di `app.services.stok_views.JENIS_PERGERAKAN`;
+#: `tests/test_inventory.py` gagal bila keduanya berbeda.
 StockMovementType = Literal["Restok", "Penjualan", "Penyesuaian", "Retur"]
 
 

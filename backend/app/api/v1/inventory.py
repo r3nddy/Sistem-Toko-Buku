@@ -3,10 +3,9 @@
 import math
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import InventorySvc
-from app.core.errors import SERVICE_ERRORS
+from app.api.deps import InventorySvc, RiwayatStokSvc, StokKritisSvc, service_http
 from app.core.security import UserPayload, require_admin
 from app.schemas.common import ApiResponse, PaginatedResponse, PaginationMeta
 from app.schemas.inventory import (
@@ -14,13 +13,14 @@ from app.schemas.inventory import (
     StockAdjustmentRequest,
     StockMovementResponse,
 )
+from app.services.inventory_errors import InventoryError
 
 router = APIRouter(prefix="/inventory", tags=["Inventori & Stok"])
 
 
 @router.get("/movements", response_model=PaginatedResponse[StockMovementResponse])
 async def list_stock_movements(
-    service: InventorySvc,
+    service: RiwayatStokSvc,
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=100),
     product_id: str | None = Query(None, description="Filter riwayat per ID produk"),
@@ -49,7 +49,7 @@ async def list_stock_movements(
 @router.get("/low-stock", response_model=ApiResponse[list[LowStockBookResponse]])
 async def get_low_stock_products(
     current_user: Annotated[UserPayload, Depends(require_admin)],
-    service: InventorySvc,
+    service: StokKritisSvc,
 ):
     low_stock_items = service.get_low_stock_products()
     return ApiResponse(
@@ -72,8 +72,5 @@ async def adjust_stock(
             pesan="Stok produk berhasil diperbarui.",
             data=res,
         )
-    except SERVICE_ERRORS as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Gagal melakukan penyesuaian stok: {e!s}",
-        )
+    except InventoryError as e:
+        raise service_http(e) from e
