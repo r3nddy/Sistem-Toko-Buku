@@ -343,10 +343,16 @@ def _availability_from_offers(node: dict) -> bool | None:
 class MarketplaceAdapter(ABC):
     """Satu marketplace. Subclass mengisi identitas dan cara mencari halamannya.
 
-    `fetch` sengaja **konkret**: alur tentukan-URL → ambil → baca → pilih terbaik
-    sama untuk semua marketplace. Adapter yang responsnya bukan HTML (mis. API
-    JSON) cukup meng-override `parse`, dan yang punya aturan kecocokan berbeda
-    cukup menaikkan `match_threshold`.
+    `fetch` sengaja **konkret** dan berbentuk *template method* dengan dua titik
+    variasi yang boleh diisi subclass tanpa mengganti alurnya:
+
+    - **`_load`** — bagaimana halaman didapatkan (default: lewat jaringan);
+    - **`parse`** — bagaimana kandidat harga dibaca dari respons.
+
+    Adapter yang responsnya bukan HTML (mis. API JSON) cukup meng-override
+    `parse`, yang punya aturan kecocokan berbeda cukup menaikkan
+    `match_threshold`, dan sumber tanpa jaringan (adapter contoh) cukup
+    meng-override `_load`. Tidak ada subclass yang perlu menulis ulang `fetch`.
     """
 
     #: Slug unik; harus cocok dengan CHECK constraint di tabel.
@@ -360,6 +366,26 @@ class MarketplaceAdapter(ABC):
     def build_search_url(self, keyword: str) -> str:
         """URL halaman pencarian untuk `keyword`."""
         raise NotImplementedError
+
+    async def _load(self, client: httpx.AsyncClient, target: str) -> tuple[str, str]:
+        """Ambil isi halaman di `target`; kembalikan `(teks, url akhir)`.
+
+        Titik variasi pertama. Default: satu permintaan HTTP biasa. Kegagalan
+        jaringan dan status >= 400 diterjemahkan menjadi `AdapterError`, kontrak
+        yang sama dengan yang dijanjikan `fetch`.
+
+        Override ini **hanya** untuk mengubah cara halaman didapatkan (sumber
+        tanpa jaringan, cache lokal, dsb.) — bukan untuk mengubah alur `fetch`.
+        """
+        try:
+            response = await client.get(target, timeout=REQUEST_TIMEOUT)
+        except httpx.HTTPError as exc:
+            raise AdapterError(f"{self.label} tidak bisa dihubungi ({exc.__class__.__name__}).") from exc
+
+        if response.status_code >= 400:
+            raise AdapterError(f"{self.label} menolak permintaan (HTTP {response.status_code}).")
+
+        return response.text, str(response.url)
 
     def parse(self, text: str, page_url: str) -> list[_Candidate]:
         """Baca kandidat harga dari respons.
@@ -408,18 +434,15 @@ class MarketplaceAdapter(ABC):
         `product_url` (diisi admin) menang atas pencarian: link produk sudah pasti
         menunjuk buku yang benar, jadi hasilnya diambil tanpa pencarian sama
         sekali. Sebaliknya, pencarian otomatis wajib lolos ambang kecocokan.
+
+        Alur ini tetap sama untuk semua adapter; yang boleh berbeda hanya isi
+        `_load` (cara halaman didapat) dan `parse` (cara kandidat dibaca).
         """
         target = product_url or self.build_search_url(keyword)
         source = "admin_url" if product_url else "search"
-        try:
-            response = await client.get(target, timeout=REQUEST_TIMEOUT)
-        except httpx.HTTPError as exc:
-            raise AdapterError(f"{self.label} tidak bisa dihubungi ({exc.__class__.__name__}).") from exc
+        text, final_url = await self._load(client, target)
 
-        if response.status_code >= 400:
-            raise AdapterError(f"{self.label} menolak permintaan (HTTP {response.status_code}).")
-
-        candidate, score = self.pick_best(book_title, self.parse(response.text, str(response.url)))
+        candidate, score = self.pick_best(book_title, self.parse(text, final_url))
         if candidate.price is None:
             raise AdapterError(f"Harga tidak terbaca dari halaman {self.label}.")
 

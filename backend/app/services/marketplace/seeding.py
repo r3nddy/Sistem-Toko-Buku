@@ -16,7 +16,7 @@ Aturannya sengaja sederhana dan terdokumentasi:
 
 Admin tetap pemegang kendali: baris yang diedit (link produk diisi, atau
 dimatikan) tidak ditimpa oleh penyemaian ulang — lihat
-`MarketplaceSourceRepository.create_many_if_absent`.
+`KelolaSumberMarketplace.create_many_if_absent`.
 """
 
 from __future__ import annotations

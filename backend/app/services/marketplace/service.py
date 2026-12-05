@@ -34,6 +34,7 @@ from uuid import UUID
 
 import httpx
 
+from app.services.base import BacaSumberMarketplace, MarketplacePriceRepository
 from app.services.marketplace.base import AdapterError, FetchResult, build_client
 from app.services.marketplace.decision_engine import PriceValidationEngine
 from app.services.marketplace.registry import get_adapter, marketplace_label
@@ -148,8 +149,8 @@ class MarketplaceComparisonService:
 
     def __init__(
         self,
-        source_repo: Any,
-        price_repo: Any,
+        source_repo: BacaSumberMarketplace,
+        price_repo: MarketplacePriceRepository,
         *,
         cache_ttl: timedelta = DEFAULT_CACHE_TTL,
         clock: Callable[[], datetime] = _utcnow,
@@ -169,16 +170,6 @@ class MarketplaceComparisonService:
         # Dibaca per instance supaya pengujian bisa memperpendeknya tanpa menunggu
         # 25 detik sungguhan.
         self._scrape_timeout = SCRAPE_TIMEOUT_SECONDS
-
-    @property
-    def sources(self) -> Any:
-        """Repository `marketplace_sources` milik permintaan ini.
-
-        Dipublikasikan sebagai properti (bukan dibiarkan private) karena endpoint
-        admin memang mengelola sumber secara langsung — menyembunyikannya hanya
-        akan memaksa layer API menembus atribut private, yang lebih buruk.
-        """
-        return self._sources
 
     async def compare_book(
         self,
@@ -551,6 +542,10 @@ def _quote_payload(
     }
 
 
-def build_service(source_repo: Any, price_repo: Any, **kwargs: Any) -> MarketplaceComparisonService:
+def build_service(
+    source_repo: BacaSumberMarketplace,
+    price_repo: MarketplacePriceRepository,
+    **kwargs: Any,
+) -> MarketplaceComparisonService:
     """Bangun service untuk satu permintaan — **titik suntik** pengujian."""
     return MarketplaceComparisonService(source_repo, price_repo, **kwargs)

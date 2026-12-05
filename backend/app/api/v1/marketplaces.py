@@ -37,6 +37,7 @@ from app.schemas.marketplace import (
     MarketplaceSourceRead,
     MarketplaceSourceUpdate,
 )
+from app.services.base import BacaSumberMarketplace, KelolaSumberMarketplace
 from app.services.book_service import (
     DB_UNREACHABLE,
     BookNotFound,
@@ -76,6 +77,21 @@ def comparison_service(db: Annotated[AsyncSession, Depends(get_db)]) -> Marketpl
         OrmMarketplaceSourceRepository(db),
         OrmMarketplacePriceRepository(db),
     )
+
+
+def sumber_marketplace(db: Annotated[AsyncSession, Depends(get_db)]) -> KelolaSumberMarketplace:
+    """Kontrak **kelola** sumber, terpisah dari pembanding harga (ISP).
+
+    Pembanding harga hanya butuh membaca sumber; endpoint admin butuh
+    membuat/mengubah/menghapus. Dua dependency terpisah membuat masing-masing
+    pemanggil bergantung hanya pada operasi yang benar-benar dipanggilnya.
+    """
+    return OrmMarketplaceSourceRepository(db)
+
+
+SumberMarketplace = Annotated[KelolaSumberMarketplace, Depends(sumber_marketplace)]
+#: ISP: endpoint yang hanya membaca sumber tidak bergantung pada operasi tulis.
+SumberBaca = Annotated[BacaSumberMarketplace, Depends(sumber_marketplace)]
 
 
 def _guard_force_refresh(book_id: str) -> None:
@@ -157,7 +173,7 @@ async def list_marketplaces(
 async def seed_book_marketplace_sources(
     book_id: str,
     current_user: Annotated[UserPayload, Depends(require_admin)],
-    service: Annotated[MarketplaceComparisonService, Depends(comparison_service)],
+    sumber: SumberMarketplace,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[list[MarketplaceSourceRead]]:
     """Isi sumber marketplace bawaan untuk buku yang sudah ada.
@@ -169,7 +185,7 @@ async def seed_book_marketplace_sources(
     parsed = _uuid_or_422(book_id)
     await _ensure_book_exists(parsed, db)
     book = await OrmBookRepository(db).get(parsed)
-    created_rows = await service.sources.create_many_if_absent(
+    created_rows = await sumber.create_many_if_absent(
         build_default_source_rows(parsed, title=book.get("title") or "", author=book.get("author"))
     )
     await db.commit()
@@ -193,10 +209,10 @@ async def seed_book_marketplace_sources(
 async def list_marketplace_sources(
     book_id: str,
     current_user: Annotated[UserPayload, Depends(require_admin)],
-    service: Annotated[MarketplaceComparisonService, Depends(comparison_service)],
+    sumber: SumberBaca,
 ) -> ApiResponse[list[MarketplaceSourceRead]]:
     """Seluruh sumber harga (termasuk yang dimatikan) untuk satu buku."""
-    sources = await service.sources.list_for_book(_uuid_or_422(book_id))
+    sources = await sumber.list_for_book(_uuid_or_422(book_id))
     return ApiResponse(
         sukses=True,
         pesan="Daftar sumber marketplace berhasil dimuat.",
@@ -212,19 +228,19 @@ async def list_marketplace_sources(
 async def create_marketplace_source(
     payload: MarketplaceSourceCreate,
     current_user: Annotated[UserPayload, Depends(require_admin)],
-    service: Annotated[MarketplaceComparisonService, Depends(comparison_service)],
+    sumber: SumberMarketplace,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[MarketplaceSourceRead]:
     """Tambah satu sumber (link produk atau kata kunci) untuk sebuah buku."""
     await _ensure_book_exists(payload.book_id, db)
-    existing = await service.sources.list_for_book(payload.book_id)
+    existing = await sumber.list_for_book(payload.book_id)
     if any(source.marketplace == payload.marketplace for source in existing):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"{marketplace_label(payload.marketplace)} sudah terdaftar untuk buku ini.",
         )
 
-    source = await service.sources.create(payload)
+    source = await sumber.create(payload)
     await db.commit()
     return ApiResponse(
         sukses=True,
@@ -241,11 +257,11 @@ async def update_marketplace_source(
     source_id: str,
     payload: MarketplaceSourceUpdate,
     current_user: Annotated[UserPayload, Depends(require_admin)],
-    service: Annotated[MarketplaceComparisonService, Depends(comparison_service)],
+    sumber: SumberMarketplace,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[MarketplaceSourceRead]:
     """Ubah link produk, kata kunci, atau status aktif sebuah sumber."""
-    source = await service.sources.update(_uuid_or_422(source_id), payload)
+    source = await sumber.update(_uuid_or_422(source_id), payload)
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sumber marketplace tidak ditemukan.")
     await db.commit()
@@ -260,11 +276,11 @@ async def update_marketplace_source(
 async def delete_marketplace_source(
     source_id: str,
     current_user: Annotated[UserPayload, Depends(require_admin)],
-    service: Annotated[MarketplaceComparisonService, Depends(comparison_service)],
+    sumber: SumberMarketplace,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     """Hapus satu sumber; riwayat harganya tetap tersimpan di `marketplace_prices`."""
-    deleted = await service.sources.delete(_uuid_or_422(source_id))
+    deleted = await sumber.delete(_uuid_or_422(source_id))
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sumber marketplace tidak ditemukan.")
     await db.commit()

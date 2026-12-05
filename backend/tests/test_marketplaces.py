@@ -27,7 +27,7 @@ from uuid import UUID
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.v1.marketplaces import comparison_service
+from app.api.v1.marketplaces import sumber_marketplace
 from app.core.security import UserPayload, get_current_user, require_admin
 from app.db.session import get_db
 from app.main import app
@@ -184,14 +184,14 @@ class FakePriceRepository:
     async def history_for_book(self, book_id, *, limit=60):
         return sorted(self.rows, key=lambda item: item.fetched_at, reverse=True)[:limit]
 
-    async def add_snapshot(self, payload):
-        self.added.append(payload)
-        row = FakePrice(payload["marketplace"], payload["price"], NOW)
-        self.rows.append(row)
-        return row
-
     async def add_snapshots(self, payloads):
-        return [await self.add_snapshot(payload) for payload in payloads]
+        added = []
+        for payload in payloads:
+            self.added.append(payload)
+            row = FakePrice(payload["marketplace"], payload["price"], NOW)
+            self.rows.append(row)
+            added.append(row)
+        return added
 
 
 class StubAdapter(MarketplaceAdapter):
@@ -1035,12 +1035,12 @@ async def test_admin_gets_supported_marketplaces_for_the_dropdown(client):
 async def test_admin_can_create_source_and_duplicate_is_rejected(client):
     """Admin bisa menambah sumber; marketplace yang sama dua kali ditolak 409."""
     source_repo = FakeSourceRepository()
-    price_repo = FakePriceRepository()
-    service = MarketplaceComparisonService(source_repo, price_repo, clock=lambda: NOW)
     app.dependency_overrides[require_admin] = lambda: UserPayload(
         id="admin-1", email="admin@example.test", role="admin"
     )
-    app.dependency_overrides[comparison_service] = lambda: service
+    # Endpoint admin bergantung pada kontrak `KelolaSumberMarketplace` (ISP),
+    # bukan pada pembanding harga yang hanya membaca sumber.
+    app.dependency_overrides[sumber_marketplace] = lambda: source_repo
     app.dependency_overrides[get_db] = lambda: FakeSession()
 
     payload = {
@@ -1078,9 +1078,7 @@ async def test_creating_source_for_unknown_book_is_404(client):
     app.dependency_overrides[require_admin] = lambda: UserPayload(
         id="admin-1", email="admin@example.test", role="admin"
     )
-    app.dependency_overrides[comparison_service] = lambda: MarketplaceComparisonService(
-        FakeSourceRepository(), FakePriceRepository(), clock=lambda: NOW
-    )
+    app.dependency_overrides[sumber_marketplace] = FakeSourceRepository
     app.dependency_overrides[get_db] = lambda: FakeSession(book=None)
 
     response = await client.post(
@@ -1247,14 +1245,20 @@ def test_mock_adapter_writes_no_page_requests_at_all():
         assert result.price > 0, slug
 
 
-def test_mock_adapter_parses_nothing_and_says_so():
-    """`parse` melempar, bukan mengembalikan daftar kosong.
+def test_mock_adapter_parses_no_title_and_says_so():
+    """`parse` tidak membaca judul apa pun dari "halaman" kosong.
 
-    Daftar kosong akan terbaca sebagai "halaman dibaca, tidak ada harga" — padahal
-    memang tidak ada halaman yang dibaca. Melempar membuat salah paham itu mustahil.
+    Kandidatnya tetap satu (agar `pick_best` punya harga), tetapi judulnya kosong
+    sehingga `pick_best` melewati ambang kecocokan dan memberi skor 0.0 — "tidak
+    ada judul yang dicocokkan", bukan "pencocokan gagal". Tautannya juga `None`:
+    tidak ada halaman yang bisa dibuka.
     """
-    with pytest.raises(NotImplementedError):
-        get_adapter("demo_store_a").parse("<html></html>", "https://demo.invalid/x")
+    candidates = get_adapter("demo_store_a").parse("<html></html>", "https://demo.invalid/x")
+
+    assert len(candidates) == 1
+    assert candidates[0].title == ""
+    assert candidates[0].url is None
+    assert candidates[0].price is not None
 
 
 def test_mock_search_url_can_never_point_at_a_real_site():
@@ -1382,10 +1386,10 @@ def test_default_keyword_is_collapsed_trimmed_and_capped():
 @pytest.mark.asyncio
 async def test_seed_endpoint_creates_sources_and_is_idempotent():
     """Endpoint isi ulang menambah lima sumber sekali; panggilan kedua tanpa hasil."""
-    service, source_repo, _, _ = build()
+    _, source_repo, _, _ = build()
 
     app.dependency_overrides[require_admin] = lambda: {"role": "admin", "sub": "admin-1"}
-    app.dependency_overrides[comparison_service] = lambda: service
+    app.dependency_overrides[sumber_marketplace] = lambda: source_repo
     app.dependency_overrides[get_db] = lambda: FakeSession()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http:
