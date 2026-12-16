@@ -691,3 +691,35 @@ async def test_25_ui_and_system_works_when_ai_is_unavailable():
     # 6. Harga dan URL asli tidak boleh berubah sama sekali
     assert outcome["valid_offers"][0].product_url == "https://tokopedia.com/book/1"
     assert outcome["rejected_offers"][0].price == Decimal(10000)
+
+
+@pytest.mark.asyncio
+async def test_ai_null_content_returns_error_not_crash():
+    """Reasoning model yang kehabisan token mengirim `content: null`.
+
+    Dulu `.strip()` pada `None` melempar `AttributeError` yang tidak tertangkap,
+    sehingga endpoint perbandingan harga menjawab 500.
+    """
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.post.return_value = httpx.Response(
+        status_code=200,
+        json={
+            "choices": [
+                {"finish_reason": "length", "message": {"role": "assistant", "content": None}}
+            ]
+        },
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+
+    validator = AIPriceValidator(api_key="mock-key-null", model_name="reasoning-mock")
+    result = await validator.validate_offers(
+        book_id=TARGET_BOOK["id"],
+        target_title=TARGET_BOOK["title"],
+        candidate_quotes=[
+            {"offer_id": "tokopedia_0", "marketplace": "tokopedia", "title": "Bumi Manusia", "price": 95000}
+        ],
+        client=mock_client,
+    )
+
+    assert result.status == "error"
+    assert result.assessments == {}
