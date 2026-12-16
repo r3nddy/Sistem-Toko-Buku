@@ -193,7 +193,10 @@ class AIPriceValidator:
                 {"role": "user", "content": user_content},
             ],
             "temperature": 0.2,
-            "max_tokens": 1000,
+            # 1000 terlalu kecil: model reasoning memakai sebagian kuota untuk
+            # token berpikir, lalu JSON `assessments` terpotong (`finish_reason:
+            # length`) dan hasilnya selalu "error".
+            "max_tokens": 3000,
         }
 
         start_time = time.monotonic()
@@ -226,7 +229,22 @@ class AIPriceValidator:
                 )
 
             data = res.json()
-            raw_text = data["choices"][0]["message"]["content"].strip()
+            choice = (data.get("choices") or [{}])[0] or {}
+            # Reasoning model bisa menghabiskan `max_tokens` untuk token berpikir:
+            # `content` lalu `None` (atau JSON terpotong). Jangan sampai
+            # `AttributeError` lolos sebagai 500 di endpoint perbandingan harga.
+            raw_text = str((choice.get("message") or {}).get("content") or "").strip()
+            if not raw_text:
+                logger.warning(
+                    "AI Validator menerima konten kosong (finish_reason=%s).",
+                    choice.get("finish_reason"),
+                )
+                return AIValidationResult(
+                    status="error",
+                    model_name=self._model,
+                    latency_ms=latency_ms,
+                    warning="Model AI tidak mengembalikan jawaban (token habis).",
+                )
 
             # Bersihkan wrapping markdown jika ada
             raw_text = raw_text.removeprefix("```json")
