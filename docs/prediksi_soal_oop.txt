@@ -1,0 +1,439 @@
+PREDIKSI SOAL UJIAN — READR BACKEND (4 PILAR OOP, SOLID, GENERICS, COLLECTION, EXCEPTION HANDLING)
+==============================================================================
+Ujian terdiri dari 25 soal (20 pilihan ganda dan 5 esai singkat) yang disusun
+langsung dari kode backend Python di backend/app.
+
+Bagian A — Pilihan Ganda (20 soal)
+Bagian B — Esai Singkat (5 soal)
+
+Setiap soal diikuti kunci jawaban dan penjelasannya.
+
+
+BAGIAN A — PILIHAN GANDA (20 SOAL)
+------------------------------------------------------------------------------
+
+1. Di app/services/base.py, pilar OOP mana yang diwujudkan oleh abstract base
+   class (ABC) dengan atribut nama tabel private (name-mangled `__table_name`)?
+   A. Encapsulation
+   B. Abstraction
+   C. Polymorphism
+   D. Inheritance
+
+   Kunci: B
+   ABC dengan method abstract (`_client`, `_order_clause`, `_serialize`) adalah
+   bentuk *abstraction*: kontrak disediakan, detail disembunyikan. Encapsulation
+   ada pada `__table_name` yang private, tetapi pertanyaan menekankan ABC-nya.
+
+
+2. Pada class yang sama (app/services/base.py), mengapa `table_name` hanya
+   punya @property tanpa setter, dan `__table_name` disimpan private?
+   A. Agar bisa diubah oleh subclass
+   B. Agar pihak luar tidak bisa memindahkan service ke tabel lain dan merusak
+      invariant "satu service = satu tabel"
+   C. Agar lebih cepat dibaca
+   D. Agar bisa di-serialize ke JSON
+
+   Kunci: B
+   Ini adalah *encapsulation*: state dilindungi dengan nama name-mangled
+   (`_SupabaseTableService__table_name`) dan satu-satunya akses adalah property
+   read-only `table_name`.
+
+
+3. Tiga method abstract di base service (`_client`, `_order_clause`,
+   `_serialize`) harus berbeda per tabel. Apa konsekuensi OOP-nya?
+   A. Subclass wajib mengimplementasikannya — ini *inheritance* sekaligus
+      *polymorphism*, karena method yang sama dipanggil dengan perilaku berbeda
+   B. Subclass boleh melewatinya
+   C. Semua subclass otomatis mewarisi nilai default yang sama
+   D. Base class tidak bisa diinstansiasi
+
+   Kunci: A
+   Kerangka CRUD ditulis sekali di induk (inheritance), sementara perilaku
+   khas tiap tabel diisi subclass (polymorphism). Base class memang abstrak
+   (tidak bisa diinstansiasi), tetapi fokus soal pada peran method abstract.
+
+
+4. Bagaimana `MarketplaceAdapter.fetch` di app/services/marketplace/base.py
+   menerapkan *template method* (polymorphism)?
+   A. Subclass menulis ulang seluruh `fetch`
+   B. Induk mengatur urutan (tentukan URL → ambil halaman → baca harga → pilih
+      kandidat terbaik → nilai kecocokan), subclass hanya mengisi `build_search_url`,
+      `_load`, `parse`, `pick_best`
+   C. `fetch` memakai @staticmethod
+   D. Semua adapter memakai satu if/elif berdasarkan slug
+
+   Kunci: B
+   Docstring modul menyebut "*template method*: `fetch` mengatur urutannya,
+   sementara subclass hanya mengisi bagian yang khas marketplace-nya". Adapter
+   hanya perlu mengisi method yang variatif; tidak ada satu pun subclass yang
+   menulis ulang `fetch`.
+
+
+5. Di app/services/kontrak_tabel.py, deklarasi
+   `Buat = TypeVar("Buat", contravariant=True)` dan
+   `class LayananTabel(ABC, Generic[Buat, Ubah])` dipakai untuk apa?
+   A. Menandai kelas agar tidak bisa diwarisi
+   B. Kontrak CRUD generik terhadap tipe payload buat/ubah, sehingga router
+      kategori dan promo bisa memakai kontrak yang sama
+   C. Membuat kelas menjadi singleton
+   D. Menyimpan state global
+
+   Kunci: B
+   Generics: `LayananTabel[Buat, Ubah]` adalah kontrak CRUD yang dipakai
+   bersama oleh `category_service` (tipe `CategoryCreate`/`CategoryUpdate`) dan
+   `promo_service` (`PromoCreate`/`PromoUpdate`), tanpa menduplikasi kontrak.
+
+
+6. Mengapa parameter tipe `Buat` dan `Ubah` ditandai `contravariant=True`?
+   A. Karena hanya dipakai sebagai parameter input (posisi kontravarian) pada
+      `create(payload: Buat)` dan `update(..., payload: Ubah)`
+   B. Karena nilainya harus konstan
+   C. Karena dipakai sebagai tipe kembalian
+   D. Karena Python tidak mendukung invarian
+
+   Kunci: A
+   `Buat` hanya muncul sebagai parameter method, bukan tipe kembali. Tipe yang
+   hanya menjadi input dapat aman dibuat kontravarian (aturan variance):
+   penerima yang menerima tipe lebih umum bisa menggantikan penerima yang
+   spesifik. Tidak ada method yang mengembalikan `Buat` atau `Ubah`.
+
+
+7. Apa perbedaan `LayananTabel` dan `LayananKategori` di kontrak_tabel.py
+   dalam kaitannya dengan ISP?
+   A. `LayananKategori` mewarisi `LayananTabel[Buat, Ubah]` lalu menambah method
+      khusus (`get_by_id`, `update_checked`, `delete_checked`) — hanya router
+      kategori yang membutuhkannya
+   B. `LayananKategori` tidak berhubungan dengan `LayananTabel`
+   C. `LayananTabel` adalah subclass dari `LayananKategori`
+   D. Keduanya adalah class konkret
+
+   Kunci: A
+   ISP: klien (router promo) tidak dipaksa bergantung pada `get_by_id` atau
+   `update_checked` yang hanya relevan untuk kategori. Kontrak dipecah: umum
+   di `LayananTabel`, tambahan di `LayananKategori`.
+
+
+8. Di app/schemas/common.py, `class ApiResponse[T](BaseModel)` dan
+   `class PaginatedResponse[T](BaseModel)` adalah contoh…
+   A. Generics dengan sintaks PEP 695 (parameter type list di deklarasi kelas)
+      untuk membungkus payload `data: T | None` dan `data: list[T]`
+   B. Metaprogramming
+   C. Decorator
+   D. Multiple inheritance
+
+   Kunci: A
+   Sintaks `class ApiResponse[T](BaseModel)` (Python 3.12+) membuat envelope
+   respons yang tipe datanya bisa ditentukan di sisi pemakai, mis.
+   `ApiResponse[CategoryRead]`, tanpa menduplikasi field `sukses`, `pesan`,
+   `data`.
+
+
+9. Pada `ApiResponse[T]`, field `data` bertipe `T | None`. Apa maksudnya dari
+   sisi typing?
+   A. Data selalu null
+   B. Tipe `data` bisa berupa `T` kapan saja, tetapi boleh juga `None` bila
+      tidak ada payload (mis. operasi tanpa data)
+   C. Tipe `T` dipaksa menjadi `Optional[Any]`
+   D. `T` tidak bisa ditentukan
+
+   Kunci: B
+   Union `T | None` menunjukkan field opsional. `ApiResponse` juga memberi
+   default `sukses=True` dan `pesan`, sehingga respons sukses dan error punya
+   bentuk yang konsisten.
+
+
+10. Di app/services/community/rate_limit.py, `SendRateLimiter` menyimpan
+    `self._hits: dict[tuple[str, str], deque[float]]`. Mengapa memakai `deque`
+    alih-alih `list`?
+    A. `deque` mendukung append dan popleft di O(1) di kedua ujung, cocok untuk
+       jendela geser (sliding window) waktu kirim
+    B. `deque` otomatis mengurutkan elemen
+    C. `deque` menyimpan data di disk
+    D. `deque` tidak bisa diindeks
+
+    Kunci: A
+    Sliding window membutuhkan penghapusan elemen tertua dari depan
+    (`popleft`) dan penambahan di belakang (`append`) berulang kali; `list`
+    akan O(n) untuk popleft. Kunci dict `(user_id, group_id)` menjaga catatan
+    per pengguna per grup.
+
+
+11. Di rate limiter yang sama, kiriman yang ditolak (retry_after > 0) tidak
+    ikut dicatat. Mengapa?
+    A. Agar klien yang terus mencoba tidak memperpanjang masa tunggunya tanpa
+       batas
+    B. Agar hitungan memori lebih hemat
+    C. Agar return value selalu nol
+    D. Supaya tidak perlu lock
+
+    Kunci: A
+    Docstring: "Kiriman yang ditolak **tidak** ikut dicatat supaya klien yang
+    terus mencoba tidak memperpanjang masa tunggunya tanpa batas." Ini juga
+    contoh efek samping yang dikendalikan lewat *state* di instance (encapsulation).
+
+
+12. Di app/services/advisor/session.py, `InMemoryAdvisorSessionStore` memakai
+    `OrderedDict[uuid.UUID, AdvisorSession]` dan `popitem(last=False)`. Apa
+    peran collection tersebut?
+    A. Menjadi store LRU + TTL: saat penuh, sesi tertua (paling awal masuk)
+       dibuang dulu dengan `popitem(last=False)`; memori tidak tumbuh tanpa batas
+    B. Menyimpan sesi ke database
+    C. Menyortir sesi berdasarkan nama pengguna
+    D. Menjaga urutan tampilan pesan di UI
+
+    Kunci: A
+    `OrderedDict` menjaga urutan masuk; `popitem(last=False)` mengeluarkan item
+    paling lama. Ditambah pemeriksaan TTL (`_clock() - updated_at > _ttl`) dan
+    pengecekan `user_id` pemilik sesi untuk mencegah IDOR lewat menebak UUID.
+
+
+13. Pada `AdvisorSession.history`, `return self.messages[-MAX_HISTORY_MESSAGES:]`
+    dan `append` memotong dengan
+    `del self.messages[: len(self.messages) - MAX_HISTORY_MESSAGES]`. Tujuan
+    keduanya?
+    A. Membatasi riwayat percakapan di memori ke `MAX_HISTORY_MESSAGES` terbaru
+       agar aman dikirim ke model dan memori terkendali
+    B. Mengurutkan pesan dari lama ke baru
+    C. Menyimpan pesan ke Redis
+    D. Menghapus semua pesan setelah pengguna logout
+
+    Kunci: A
+    Slicing negatif mengambil ekor list (pesan terbaru), `del` memotong bagian
+    depan. Keduanya adalah operasi collection (list) yang menjaga batas ukuran.
+
+
+14. Di app/services/rewards/access.py, `purchase_points` memakai
+    `Decimal(str(total_paid))` alih-alih `float`. Mengapa?
+    A. Supaya pembulatan biner tidak membuat Rp20.000 terhitung satu kelipatan
+       yang salah
+    B. Karena `Decimal` lebih cepat dari `float`
+    C. Karena `Decimal` satu-satunya tipe yang bisa dibagi
+    D. Karena JSON hanya menerima `Decimal`
+
+    Kunci: A
+    Docstring: "Memakai `Decimal` dari representasi string supaya pembulatan
+    biner tidak membuat Rp20.000 terhitung satu kelipatan." Rumus
+    `int(amount // Decimal(10_000)) * per_unit` juga menangani nilai negatif/
+    tidak valid dengan mengembalikan 0.
+
+
+15. Di app/services/marketplace/base.py, `AdapterError` mewarisi `RuntimeError`
+    dan docstring-nya membedakan dari bug pemrograman. Pada `_load`, blok
+    `try/except httpx.HTTPError` melempar `AdapterError(...) from exc` untuk apa?
+    A. Menerjemahkan kegagalan jaringan ke kontrak error yang sama (`AdapterError`)
+       sambil mempertahankan cause; service orkestrasi bisa menangkapnya menjadi
+       `warnings` tanpa ikut menelan error pemrograman
+    B. Menyembunyikan semua error
+    C. Membuat `AdapterError` menjadi subclass `httpx.HTTPError`
+    D. Menghindari async/await
+
+    Kunci: A
+    `AdapterError` adalah kegagalan yang "wajar terjadi"; `raise ... from exc`
+    mengisi `__cause__` sehingga jejak asli tetap terlihat. Bahasa `from`
+    adalah exception chaining.
+
+
+16. Di app/core/errors.py, `SERVICE_ERRORS` berisi
+    `ValueError, KeyError, TypeError, APIError, StorageApiError, httpx.HTTPError,
+    RuntimeError`. Mengapa `except Exception` sengaja dihindari?
+    A. Karena `except Exception` menelan bug pemrograman (AttributeError,
+       NameError) dan menyamarkannya sebagai 400, sehingga kegagalan server tidak
+       pernah terlihat
+    B. Karena `except Exception` terlalu lambat
+    C. Karena `Exception` tidak bisa ditangkap
+    D. Karena semua error harus menjadi 500
+
+    Kunci: A
+    Tuple eksplisit hanya mencakup kegagalan dari input pengguna dan klien
+    Supabase/HTTP/storage. Bug pemrograman tidak termasuk sehingga tetap
+    muncul sebagai error server.
+
+
+17. Di app/services/kontrak_tabel.py, `operasi_katalog` memakai `@contextmanager`
+    dan di dalamnya `except SERVICE_ERRORS as exc: raise KesalahanKatalog(detail)
+    from exc`. Subtipenya (`KesalahanKatalog`/`EntriTidakDitemukan`) di-`raise`
+    ulang tanpa dibungkus. Mengapa?
+    A. Agar status 404 dan pesan sudah-final tidak berubah menjadi 400
+       "Gagal memperbarui ..." — aturan itu harus berlaku di blok ini karena
+       pemanggil menaruh `*_checked` di dalamnya
+    B. Agar semua error menjadi 500
+    C. Agar pesan error hilang
+    D. Agar fungsi menjadi generator
+
+    Kunci: A
+    Komentar di kode: termasuk `EntriTidakDitemukan`: status 404 dan pesannya
+    sudah final. Ini contoh urutan `except` dalam exception handling: tipe
+    lebih spesifik diperlakukan dulu sebelum tipe umum.
+
+
+18. Di app/api/v1/auth.py dan book_advisor.py, beberapa tempat memakai
+    `raise _http(exc) from None` (bukan `from exc`). Apa efeknya?
+    A. Menyembunyikan konteks exception asli dari traceback/`__context__`,
+       karena errornya sudah diterjemahkan dan konteksnya tidak perlu dilihat
+       pengguna
+    B. Menghapus semua exception
+    C. Membuat exception menjadi warning
+    D. Mengubah status code menjadi 200
+
+    Kunci: A
+    `from None` menekan penyebaran `__context__` pada output traceback.
+    Berbeda dengan `from exc` yang mempertahankan cause (`__cause__`) untuk
+    debugging. Keduanya adalah sintaks explicit exception chaining.
+
+
+19. Di app/services/community/errors.py dan review_errors.py, mengapa
+    `review_service` dulu melempar `CommunityError` lalu dipisah menjadi
+    `ReviewError`?
+    A. Agar tipe milik ruang lingkup berbeda tidak tertangkap oleh router ulasan;
+       `except ReviewError` jadi tepat sasaran dan perubahan aturan grup tidak
+       diam-diam mengubah perilaku ulasan
+    B. Agar semua error menjadi ValueError
+    C. Agar tidak perlu status code
+    D. Agar error tidak bisa ditangkap
+
+    Kunci: A
+    Docstring review_errors.py: "Dulu `review_service` melempar `CommunityError`
+    — tipe milik ruang lingkup yang berbeda... Tipe sendiri membuat
+    `except ReviewError` di router tepat sasaran."
+
+
+20. Dua kelas `BacaRiwayatStok`, `SesuaikanStok`, `BacaStokKritis` di
+    app/services/inventory_service.py adalah ABC terpisah, lalu
+    `InventoryServiceGabungan(BacaRiwayatStok, SesuaikanStok, BacaStokKritis)`
+    mewarisi ketiganya. Pilar/prinsip apa yang ditunjukkan?
+    A. Multiple inheritance (OOP) + ISP: kontrak dipecah per operasi; gabungan
+       adalah komposisi beberapa kontrak, bukan satu interface gemuk dengan
+       method yang tidak dipakai
+    B. Encapsulation saja
+    C. OCP tanpa polymorphism
+    D. Tidak ada kaitannya
+
+    Kunci: A
+    Setiap implementasi hanya memenuhi satu kontrak (mis. `StokKritisService`
+    untuk `BacaStokKritis`); kelas gabungan mengimplementasikan ketiganya
+    lewat MRO. Router yang butuh satu operasi cukup mengetik kontrak sempit.
+
+
+BAGIAN B — ESAI SINGKAT (5 SOAL)
+------------------------------------------------------------------------------
+
+21. Jelaskan empat pilar OOP (Encapsulation, Abstraction, Inheritance,
+    Polymorphism) dengan contoh dari kode Readr.
+
+    Kunci & penjelasan:
+    - Encapsulation: state private dan diakses lewat interface. Contoh:
+      `SupabaseTableService.__table_name` (name-mangled) dengan property
+      read-only `table_name` di `services/base.py`; `_hits` di `SendRateLimiter`
+      atau `_sessions` di `InMemoryAdvisorSessionStore` dilindungi lock/akses
+      method.
+    - Abstraction: kontrak tanpa implementasi. Contoh: ABC `LayananTabel`,
+      `LayananKategori`, `RepositoriLaporan`, `MarketplaceAdapter`, ABC
+      `LayananStok`/`BacaRiwayatStok`/`SesuaikanStok`/`BacaStokKritis`.
+    - Inheritance: berbagi perilaku. Contoh: `PergerakanBerjumlah` →
+      `Restok`/`Retur`/`Penjualan`; `Penyesuaian` langsung dari
+      `AturanPergerakanStok`; `InventoryServiceGabungan` mewarisi tiga ABC;
+      `AdapterError(RuntimeError)`, `KesalahanKatalog(ValueError)`.
+    - Polymorphism: satu interface, perilaku berbeda. Contoh: semua subclass
+      `AturanPergerakanStok` punya `stok_akhir` dengan rumus berbeda; semua
+      `MarketplaceAdapter` punya `fetch` dengan respons khas marketplace;
+      `LayananTabel.create` bekerja untuk kategori maupun promo.
+
+22. Jelaskan penerapan 5 prinsip SOLID di Readr, satu contoh per prinsip.
+
+    Kunci & penjelasan:
+    - SRP: `PaymentService` (aturan bisnis) dipisah dari `PaymentRepository`
+      (akses tabel), `payment_views.py` (bentuk respons), dan
+      `PaymentProofStorage` (berkas).
+    - OCP: `AturanPergerakanStok` + katalog `ATURAN_PERGERAKAN`/`aturan_untuk`
+      (jenis stok baru = subclass baru, `adjust_stock` tak disentuh);
+      `ADAPTER_CLASSES` di registry marketplace.
+    - LSP: semua subclass `AturanPergerakanStok` mematuhi kontrak
+      `stok_akhir(stok_sebelum, jumlah) -> int`; semua implementasi
+      `RepositoriLaporan` bisa saling menggantikan (Supabase vs fake tes);
+      postcondition `update`/`delete` (ID tidak ada → `EntriTidakDitemukan`) di
+      `kontrak_tabel.py`.
+    - ISP: `LayananTabel` vs `LayananKategori`; ABC stok dipecah per operasi
+      (`BacaRiwayatStok`, `SesuaikanStok`, `BacaStokKritis`).
+    - DIP: `domain/laporan.py` adalah abstraksi; `container.py` adalah
+      composition root yang merakit `DashboardService(RepositoriLaporanSupabase(
+      supabase_admin))`; `api/deps.py` menyediakan provider untuk
+      `app.dependency_overrides`.
+
+23. Jelaskan generics di Readr: `LayananTabel[Buat, Ubah]` dan
+    `ApiResponse[T]`. Mengapa TypeVar dipakai dan apa arti variance-nya?
+
+    Kunci & penjelasan:
+    - `Buat = TypeVar("Buat", contravariant=True)` dan `Ubah` di
+      `kontrak_tabel.py`: `LayananTabel(ABC, Generic[Buat, Ubah])` membuat
+      kontrak CRUD generik yang tipe payload-nya ditentukan pemakai:
+      `LayananKategori(LayananTabel[Buat, Ubah])`. Implementasi kategori dan
+      promo memakai kontrak yang sama tanpa duplikasi.
+    - Kontravarian: `Buat`/`Ubah` hanya muncul sebagai parameter method
+      (input), bukan tipe return. Menurut aturan variance, tipe input boleh
+      kontravarian. (Tipe output akan kovarian; tipe yang dipakai di input dan
+      output harus invarian.)
+    - `ApiResponse[T](BaseModel)` dan `PaginatedResponse[T](BaseModel)` memakai
+      sintaks PEP 695 (Python 3.12+): `data: T | None` dan `data: list[T]`.
+      Envelope respons konsisten (sukses, pesan, data) untuk semua tipe.
+    - Manfaat: type checker bisa memastikan payload benar, IDE menampilkan
+      autocomplete, dan kode lebih sedikit duplikat.
+
+24. Jelaskan collection yang digunakan Readr: dict, deque, OrderedDict, list,
+    tuple, dan set — beserta contohnya.
+
+    Kunci & penjelasan:
+    - `dict`: `ATURAN_PERGERAKAN` (jenis → instance aturan), `SHIPPING_OPTIONS`
+      (id → (kurir, layanan, tarif)), `RULES_BY_KEY`, `_REGISTRY` marketplace.
+      Lookup O(1).
+    - `deque`: `SendRateLimiter._hits` menyimpan waktu kirim per
+      (user_id, group_id) untuk sliding window; `append`/`popleft` O(1).
+    - `OrderedDict`: `InMemoryAdvisorSessionStore._sessions`, dengan
+      `popitem(last=False)` untuk membuang sesi tertua (LRU) dan `del` untuk
+      sesi kedaluwarsa (TTL).
+    - `list`: `AdvisorSession.messages` (riwayat dipotong dengan slicing),
+      list kandidat harga di marketplace (`_candidates_from_json_ld`), list
+      `items` di `OrderPlan`.
+    - `tuple`: `TERMINAL_STATUSES = frozenset({...})` (set), `OrderPlan` item
+      tuple `item: tuple[ItemPenjualan, ...] = ()` (frozen dataclass),
+      `ADAPTER_CLASSES` dan `DEMO_CLASSES` tuple.
+    - `set`/`frozenset`: `VALID_ROLES`, `FREE_LEVELS`, `TERMINAL_STATUSES` —
+      keanggotaan O(1) dan immutable (frozenset) untuk konstanta.
+    - `tuple` vs `list`: tuple immutable, cocok untuk konstanta dan dataclass
+      frozen; list untuk data yang tumbuh.
+
+25. Jelaskan strategi exception handling di Readr: kelas error domain,
+    pemetaan status HTTP, exception chaining, dan mengapa tidak memakai
+    `except Exception` di sembarang tempat.
+
+    Kunci & penjelasan:
+    - Hierarki domain: `ServiceError(status_code, message)` sebagai dasar;
+      `KesalahanKatalog(ValueError)` dengan `status_code = 400` dan
+      `EntriTidakDitemukan(KesalahanKatalog)` dengan `status_code = 404`;
+      `CommunityError`, `ReviewError(ServiceError)`, `RewardsError`,
+      `PaymentError(ServiceError)`, `AdapterError(RuntimeError)`,
+      `JenisPergerakanTidakDikenal(ValueError)`, `OrderTransitionError(ValueError)`.
+    - Pemetaan ke HTTP: `api/deps.py` punya penerjemah error domain → HTTP.
+      `main.py` memasang exception handler untuk `KesalahanKatalog` yang
+      mengembalikan `{"detail": str(exc)}` dengan `exc.status_code`, serta
+      mencatat warning bila ada `__cause__`.
+    - Exception chaining: `raise AdapterError(...) from exc` (mempertahankan
+      cause untuk debugging) dan `raise _http(exc) from None` (menyembunyikan
+      konteks yang sudah diterjemahkan). `raise KesalahanKatalog(detail) from exc`
+      di `operasi_katalog` mengubah `SERVICE_ERRORS` menjadi error katalog
+      sambil menjaga jejak.
+    - Tidak `except Exception`: `SERVICE_ERRORS` di `core/errors.py` hanya
+      mencakup kegagalan input pengguna dan klien Supabase/HTTP/storage, agar
+      bug pemrograman (AttributeError, NameError) tidak tersamarkan sebagai 400.
+    - Exception handling juga dipakai sebagai validasi bisnis: `assert_transition`
+      melempar `OrderTransitionError`; `validate_client_amounts` melempar
+      `ValueError` untuk `shipping_fee`/`discount_amount`; `aturan_untuk`
+      melempar `JenisPergerakanTidakDikenal` alih-alih fallback `else`.
+
+
+RINGKASAN CEPAT KUNCI BAGIAN A
+------------------------------------------------------------------------------
+ 1. B    6. A    11. A    16. A
+ 2. B    7. A    12. A    17. A
+ 3. A    8. A    13. A    18. A
+ 4. B    9. B    14. A    19. A
+ 5. B   10. A    15. A    20. A
