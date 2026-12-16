@@ -1,0 +1,485 @@
+PREDIKSI SOAL UJIAN — OOP (4 PILAR) & SOLID DENGAN KONTEKS KODE BACKEND
+==============================================================================
+Ujian terdiri dari 25 soal (20 pilihan ganda dan 5 esai singkat).
+Setiap soal berangkat dari sebuah POTONGAN KODE / kondisi nyata di backend
+Python (Readr), lalu menanyakan konsep 4 pilar OOP dan prinsip SOLID yang
+sedang diuji oleh kode tersebut.
+
+Fokus jawaban: konsep dan alasan desain, bukan menghafal nama fungsi.
+
+Bagian A — Pilihan Ganda (20 soal)
+Bagian B — Esai Singkat (5 soal)
+
+Setiap soal diikuti kunci jawaban dan penjelasannya.
+
+
+BAGIAN A — PILIHAN GANDA (20 SOAL)
+------------------------------------------------------------------------------
+
+1. Perhatikan potongan kode berikut:
+       class AturanPergerakanStok(ABC):
+           @abstractmethod
+           def stok_akhir(self, stok_sebelum: int, jumlah: int) -> int: ...
+
+       class Restok(AturanPergerakanStok):
+           def stok_akhir(self, stok_sebelum, jumlah):
+               return stok_sebelum + abs(jumlah)
+
+       class Penjualan(AturanPergerakanStok):
+           def stok_akhir(self, stok_sebelum, jumlah):
+               return stok_sebelum - abs(jumlah)
+
+   Kode pemanggil cukup memanggil `aturan.stok_akhir(stok, jumlah)` tanpa tahu
+   objeknya `Restok` atau `Penjualan`. Pilar OOP yang ditunjukkan adalah…
+   A. Polymorphism — satu method yang sama berperilaku berbeda sesuai class
+      objeknya
+   B. Encapsulation
+   C. Composition
+   D. Coupling
+
+   Kunci: A
+   Pemanggil hanya bergantung pada kontrak `stok_akhir`, lalu tiap subclass
+   memberi implementasi sendiri. Inilah method overriding yang membuat satu
+   nama method menghasilkan perilaku berbeda.
+
+
+2. `SupabaseTableService` menyimpan nama tabel sebagai atribut private
+   (`self.__table_name`) dan hanya membukanya lewat property `table_name`
+   tanpa setter. Alasan utamanya adalah…
+   A. Agar nama tabel tidak bisa diubah dari luar, sehingga invariant
+      "satu service = satu tabel" terjaga
+   B. Agar kode lebih lambat dijalankan
+   C. Agar subclass wajib menimpa semua method
+   D. Agar nama tabel menjadi global
+
+   Kunci: A
+   Ini encapsulation: data internal dilindungi, akses ke luar hanya lewat
+   pintu aman (property read-only). Pihak luar tidak bisa merusak state objek
+   secara langsung.
+
+
+3. `CategoryService` dan `PromoService` sama-sama mewarisi `SupabaseTableService`.
+   Di induk, `get_all`/`create`/`update`/`delete` sudah ditulis lengkap;
+   `PromoService` hanya menimpa `update` untuk menambah aturan tanggal.
+   Manfaat desain ini adalah…
+   A. Menghindari duplikasi: perilaku umum ditulis sekali di induk, anak
+      cukup menambah atau menimpa bagian yang berbeda
+   B. Membuat semua subclass identik
+   C. Menghapus kebutuhan kontrak abstrak
+   D. Memaksa setiap subclass menulis ulang semua method
+
+   Kunci: A
+   Ini inheritance untuk reuse dan spesialisasi. Induk mendefinisikan perilaku
+   umum, anak mewarisinya lalu mengkhususkan perilaku tertentu (mis. lewat
+   `super().update(...)`).
+
+
+4. Di `SupabaseTableService`, `_client`, `_order_clause`, dan `_serialize`
+   ditandai `@abstractmethod`, sehingga subclass wajib mengisinya. Namun
+   `get_by_id` sengaja tidak dibuat abstract. Pilihan ini paling tepat
+   dijelaskan dengan…
+   A. Abstraction: kontrak abstrak menegaskan bagian yang harus berbeda per
+      tabel, sedangkan perilaku yang sama untuk semua tabel cukup ditulis di
+      induk
+   B. Encapsulation: semua atribut harus private
+   C. Inheritance: semua method harus abstract
+   D. Polymorphism: setiap method harus punya banyak versi
+
+   Kunci: A
+   Method abstract adalah janji kontrak yang wajib dipenuhi subclass. Method
+   yang perilakunya seragam (`get_by_id` → `None` bila tidak ada) tidak perlu
+   diulang di tiap subclass dan tidak boleh diubah diam-diam.
+
+
+5. `PromoService` menimpa `update` milik induk, tetapi tetap memanggil
+   `super().update(...)` setelah memeriksa aturan tanggal. Jika subclass
+   `PromoService` dipakai menggantikan induk `SupabaseTableService`, pemanggil
+   tidak merasakan perbedaan kontrak (input sama, error sama, postcondition
+   sama). Prinsip SOLID yang terpenuhi adalah…
+   A. Liskov Substitution Principle
+   B. Interface Segregation Principle
+   C. Dependency Inversion Principle
+   D. Open/Closed Principle
+
+   Kunci: A
+   LSP: subclass harus bisa menggantikan induk tanpa merusak program. Karena
+   `PromoService` menambah aturan tanpa mengubah janji kontrak induk, ia sah
+   dipakai di tempat mana pun induknya dipakai.
+
+
+6. Di `repositori_tabel.py`, kontrak `RepositoriTabel.ambil` menjanjikan
+   "baris tidak ada → kembalikan `None`". Dulu `RepositoriKategori` melempar
+   error sedangkan `RepositoriPromo` mengembalikan `None`. Prinsip yang
+   dilanggar oleh kondisi lama itu adalah…
+   A. Liskov Substitution Principle — dua implementasi kontrak yang sama
+      memberi perilaku berbeda, sehingga tidak bisa saling ditukar
+   B. Single Responsibility Principle
+   C. Open/Closed Principle
+   D. Interface Segregation Principle
+
+   Kunci: A
+   Subclass harus memenuhi postcondition kontrak induknya. Perilaku berbeda
+   untuk kasus "tidak ditemukan" membuat pemanggil yang memegang kontrak tidak
+   bisa mengandalkan hasilnya — klasik pelanggaran LSP.
+
+
+7. Dulu stok dihitung lewat rantai `if jenis == "Restok": ... elif ... else:
+   stok = jumlah` (dengan `else` dianggap "Penyesuaian"). Setiap jenis baru
+   mengharuskan mengedit method yang sama. Setelah diubah menjadi satu class
+   per jenis yang didaftarkan di `ATURAN_PERGERAKAN`, menambah jenis baru cukup
+   menambah class baru. Prinsip SOLID yang diterapkan adalah…
+   A. Open/Closed Principle — terbuka untuk ekstensi, tertutup untuk modifikasi
+   B. Single Responsibility Principle
+   C. Interface Segregation Principle
+   D. Liskov Substitution Principle
+
+   Kunci: A
+   OCP dicapai dengan abstraction (kontrak `AturanPergerakanStok`) +
+   polymorphism (tiap jenis punya `stok_akhir`). Kode lama yang sudah teruji
+   tidak perlu disentuh saat menambah variasi baru.
+
+
+8. Manakah pernyataan yang paling tepat tentang hubungan abstraction,
+   polymorphism, dan OCP pada contoh `AturanPergerakanStok` di atas?
+   A. Kontrak abstrak menyatukan semua jenis, lalu polymorphism membuat
+      pemanggil tidak perlu tahu jenis konkretnya — sehingga jenis baru bisa
+      ditambah tanpa mengubah pemanggil (OCP)
+   B. Abstraction dan polymorphism tidak berhubungan
+   C. OCP hanya bisa dicapai dengan menambah if/elif baru
+   D. Polymorphism membuat abstraction tidak diperlukan
+
+   Kunci: A
+   Abstraction menyediakan "satu bentuk" kontrak; polymorphism memungkinkan
+   banyak implementasi di baliknya. Kombinasi ini adalah cara umum menerapkan
+   OCP.
+
+
+9. `app/services/payment_service.py` hanya memuat aturan bisnis pembayaran,
+   sedangkan akses tabel ada di `payment_repository.py`, bentuk respons di
+   `payment_views.py`, dan penyimpanan berkas di `payment_storage.py`. Prinsip
+   SOLID yang paling jelas ditunjukkan adalah…
+   A. Single Responsibility Principle — setiap class/modul punya satu alasan
+      utama untuk berubah
+   B. Open/Closed Principle
+   C. Liskov Substitution Principle
+   D. Dependency Inversion Principle
+
+   Kunci: A
+   Kalau hanya aturan bisnis berubah, cukup sentuh service. Kalau hanya query
+   berubah, cukup repository. Pemisahan ini mengurangi risiko perubahan di satu
+   hal merusak hal lain.
+
+
+10. `ReviewError`, `CommunityError`, dan `InventoryError` sama-sama mewarisi
+    `ServiceError`, tetapi tetap dipisah per domain. Manakah alasan yang paling
+    tepat dari sudut pandang SOLID/OOP?
+    A. Agar tiap router bisa menangkap error domainnya secara spesifik
+       (`except ReviewError`) tanpa ikut menangkap error domain lain, sementara
+       atribut bersama (`status_code`, `detail`) tetap satu sumber di induk
+    B. Agar semua error menjadi status 500
+    C. Agar error tidak bisa ditangkap
+    D. Agar setiap domain menulis ulang atribut `status_code`
+
+    Kunci: A
+    Induk berbagi perilaku umum (menghindari duplikasi); turunan menjaga batas
+    tanggung jawab tiap domain. Dulu ulasan memakai `CommunityError`, sehingga
+    router ulasan ikut menangkap kesalahan komunitas.
+
+
+11. `LayananTabel` (untuk promo) dan `LayananKategori` (menambah
+    `get_by_id`/`update_checked`/`delete_checked`) dipisah sebagai dua kontrak.
+    Router promo tidak dipaksa memakai method khusus kategori. Prinsip yang
+    diterapkan adalah…
+    A. Interface Segregation Principle — klien tidak dipaksa bergantung pada
+       method yang tidak dipakainya
+    B. Single Responsibility Principle
+    C. Dependency Inversion Principle
+    D. Liskov Substitution Principle
+
+    Kunci: A
+    ISP menyarankan kontrak kecil dan fokus. Kontrak yang lebih khusus
+    (`LayananKategori`) mewarisi kontrak umum dan hanya dipakai pemanggil yang
+    benar-benar butuh.
+
+
+12. `MarketplaceAdapter` mendefinisikan kerangka `fetch` (tentukan URL →
+    ambil halaman → baca harga → pilih kandidat → nilai kecocokan), sementara
+    tiap adapter marketplace hanya mengisi bagian khas situsnya. Pola desain
+    ini adalah…
+    A. Template Method — urutan langkah tetap ditulis di induk, detail per
+       langkah diisi subclass
+    B. Observer
+    C. Singleton
+    D. Adapter
+
+    Kunci: A
+    Template Method memanfaatkan inheritance + polymorphism: algoritma umum
+    tidak digandakan di tiap marketplace, tetapi detailnya tetap berbeda per
+    subclass.
+
+
+13. `AiReviewService` hanya tahu kontrak `ReviewProvider` (`generate`) dan
+    mencoba daftar provider berurutan. Menambah provider baru (mis. Gemini)
+    cukup menambah class baru dan mendaftarkannya — tanpa `if provider == ...`
+    di service. Prinsip yang ditunjukkan adalah…
+    A. Open/Closed Principle yang ditopang polymorphism lewat kontrak bersama
+    B. Encapsulation
+    C. Liskov Substitution Principle saja
+    D. Composition murni
+
+    Kunci: A
+    Service bergantung pada daftar kontrak, bukan detail provider. Provider
+    baru adalah ekstensi, bukan modifikasi. Kontrak `ReviewProvider` di sini
+    memakai `Protocol`, sehingga provider cukup punya method yang cocok tanpa
+    wajib mewarisi base class.
+
+
+14. Perhatikan potongan kode berikut:
+       class MarketplaceComparisonService:
+           def __init__(self, source_repo, price_repo, *,
+                        clock=_utcnow, client_factory=build_client, ...):
+               self._sources = source_repo
+               self._prices = price_repo
+               self._clock = clock
+
+    Service ini bisa diuji dengan repositori palsu tanpa database dan jam palsu
+    tanpa menunggu waktu sungguhan. Prinsip SOLID yang paling menonjol adalah…
+    A. Dependency Inversion Principle — modul tingkat tinggi bergantung pada
+       kontrak, dan implementasi konkret disuntikkan dari luar
+    B. Single Responsibility Principle
+    C. Liskov Substitution Principle
+    D. Interface Segregation Principle
+
+    Kunci: A
+    Service (tingkat tinggi) tidak mengimpor langsung Supabase/HTTP. Ia hanya
+    tahu kontrak yang diterima lewat konstruktor. Saat pengujian, implementasi
+    palsu yang juga memenuhi kontrak itu disuntikkan — memungkinkan karena
+    polymorphism.
+
+
+15. `app/container.py` adalah satu-satunya tempat yang merakit
+    `RepositoriLaporanSupabase(supabase_admin)` lalu memberikannya ke
+    `DashboardService`. Peran file ini dalam DIP disebut…
+    A. Composition root — titik pusat perakitan objek konkret ke kontraknya
+    B. Registry marketplace
+    C. Adapter
+    D. Factory Method
+
+    Kunci: A
+    Dengan memusatkan perakitan di satu tempat, service tidak perlu tahu
+    implementasi konkret. Mengganti implementasi cukup dilakukan di
+    composition root.
+
+
+16. `app/api/deps.py` menyediakan `get_dashboard_service`, `get_rewards_service`,
+    dan sejenisnya yang dipakai router lewat `Depends`. Router tidak mengimpor
+    instance service konkret. Manfaat utamanya adalah…
+    A. Ketergantungan bisa ditukar lewat `dependency_overrides` saat pengujian,
+       dan router tetap tipis
+    B. Semua endpoint menjadi publik
+    C. Router harus tahu cara membuat service
+    D. Service tidak lagi butuh kontrak
+
+    Kunci: A
+    `Depends` adalah bentuk dependency injection: router meminta kontrak,
+    provider yang menyediakan objek. Tes dapat mengganti provider tanpa
+    mem-patch atribut modul.
+
+
+17. `LayananTabel` di `kontrak_tabel.py` ditulis sebagai
+    `class LayananTabel(ABC, Generic[Buat, Ubah])`, lalu dipakai sebagai
+    `LayananKategori[CategoryCreate, CategoryUpdate]` untuk kategori dan
+    `LayananTabel[PromoCreate, PromoUpdate]` untuk promo. Konsep yang
+    ditunjukkan adalah…
+    A. Generic — satu kontrak CRUD dipakai ulang untuk berbagai tipe payload
+       dengan tetap aman tipe
+    B. Decorator
+    C. Singleton
+    D. Iterator
+
+    Kunci: A
+    Generics memparameterisasi tipe pada kontrak. Tidak perlu menulis kontrak
+    CRUD terpisah untuk tiap tabel, dan type checker tetap bisa memeriksa tipe
+    payload yang benar.
+
+
+18. Pada `LayananTabel(ABC, Generic[Buat, Ubah])`, `Buat` dan `Ubah` hanya
+    dipakai sebagai parameter input method (`create(payload: Buat)`,
+    `update(..., payload: Ubah)`) dan tidak pernah dikembalikan. Variance yang
+    tepat untuk keduanya adalah…
+    A. Contravariant
+    B. Covariant
+    C. Invariant
+    D. Tidak ada aturan variance
+
+    Kunci: A
+    Tipe yang hanya muncul di posisi input aman dibuat contravariant; tipe
+    yang hanya muncul di posisi output covariant; tipe yang muncul di keduanya
+    harus invariant. Di kode, keduanya ditulis `TypeVar("Buat",
+    contravariant=True)` dan `TypeVar("Ubah", contravariant=True)`.
+
+
+19. Di `app/services/base.py`, `OrderService`, `CartService`, dan
+    `DashboardService` sengaja TIDAK dimasukkan ke hierarki
+    `SupabaseTableService`. Alasan yang paling tepat menurut prinsip SOLID
+    adalah…
+    A. Mereka bukan CRUD satu tabel; memaksanya masuk hierarki menuntut
+       `get_all`/`delete` yang tidak bermakna, yang melanggar LSP/ISP
+    B. Karena mereka tidak memakai class sama sekali
+    C. Karena semua method harus static
+    D. Karena pewarisan selalu salah
+
+    Kunci: A
+    Mewarisi kerangka yang tidak relevan memaksa subclass menyediakan method
+    yang tidak bisa dipenuhinya dengan benar. Lebih baik class mandiri daripada
+    hierarki yang dipaksakan.
+
+
+20. `security.py` menyembunyikan cara memverifikasi token dan membaca peran di
+    balik dependency `get_current_user`/`require_admin`/`require_user`. Router
+    cukup menyatakan "endpoint ini butuh admin". Pilar/konsep yang paling
+    menonjol adalah…
+    A. Abstraction — detail pemeriksaan akses disembunyikan di balik kontrak
+       yang jelas, dan router cukup bergantung pada kontrak itu
+    B. Inheritance berlapis
+    C. Composition
+    D. Overloading
+
+    Kunci: A
+    Router tidak perlu tahu cara token diverifikasi atau dari mana peran
+    dibaca. Perubahan cara autentikasi cukup di satu tempat, bukan di setiap
+    endpoint. Ini juga mendukung DIP: router bergantung pada abstraksi
+    dependency, bukan pada detail implementasinya.
+
+
+BAGIAN B — ESAI SINGKAT (5 SOAL)
+------------------------------------------------------------------------------
+
+21. Perhatikan kode `SupabaseTableService` beserta subclass `CategoryService`
+    dan `PromoService`. Jelaskan bagaimana kode ini menerapkan keempat pilar
+    OOP, dan sebutkan satu keputusan desain yang menunjukkan hierarki ini
+    sengaja tidak dipaksakan ke semua service.
+
+    Kunci & penjelasan:
+    - Encapsulation: nama tabel disimpan di atribut private
+      (`self.__table_name`) dan hanya dibaca lewat property read-only
+      `table_name`, sehingga invariant "satu service = satu tabel" terjaga.
+    - Abstraction: `_client`, `_order_clause`, `_serialize` adalah method
+      abstract — kontrak wajib yang disembunyikan detailnya dari pemanggil.
+      Kontrak yang sama untuk semua tabel (`get_by_id`) ditulis di induk.
+    - Inheritance: kerangka CRUD ditulis sekali di induk dan diwarisi
+      `CategoryService` dan `PromoService`. Anak hanya mengisi bagian khas
+      tabelnya dan boleh menimpa method tertentu (mis. `PromoService.update`
+      yang tetap memanggil `super()`).
+    - Polymorphism: pemanggil yang memegang `SupabaseTableService`/`LayananTabel`
+      memanggil `get_all`/`update`/`delete` tanpa tahu tabel apa yang di
+      belakangnya; perilakunya berbeda per subclass.
+    - Tidak dipaksakan: `OrderService`, `CartService`, `DashboardService`,
+      `InventoryService` tetap class mandiri karena bukan CRUD satu tabel —
+      memaksanya masuk hierarki menuntut `get_all`/`delete` yang tidak
+      bermakna (melanggar LSP/ISP).
+
+22. Perhatikan kondisi berikut: dulu stok dihitung dengan rantai `if/elif`
+    dan `else` dianggap "Penyesuaian", serta `adjust_stock` memilih rumus
+    berdasarkan string jenis. Jelaskan masalah desain kondisi lama itu dan
+    bagaimana solusi baru memenuhi Open/Closed Principle. Kaitkan dengan
+    abstraction dan polymorphism.
+
+    Kunci & penjelasan:
+    - Masalah lama: setiap jenis baru mengharuskan mengedit method yang sama;
+      salah ketik jenis jatuh ke `else` dan diam-diam mengatur ulang stok
+      menjadi angka dari klien — perilaku paling merusak. Rantai `if/elif`
+      membuat kode "terbuka untuk modifikasi".
+    - Solusi baru: kontrak abstrak `AturanPergerakanStok` dengan method
+      `stok_akhir`. Tiap jenis (`Restok`, `Retur`, `Penjualan`, `Penyesuaian`)
+      adalah subclass dengan rumusnya sendiri; yang berjumlah memakai induk
+      perantara `PergerakanBerjumlah` dan hanya menentukan arah.
+    - Registry `ATURAN_PERGERAKAN` memetakan jenis ke objek strategi; fungsi
+      `aturan_untuk(jenis)` mengembalikan strategi atau melempar
+      `JenisPergerakanTidakDikenal` (bukan fallback ke `Penyesuaian`).
+    - OCP: menambah jenis baru = menambah class baru lalu mendaftarkannya,
+      tanpa mengubah kode pemanggil. Kode lama tetap teruji dan tidak tersentuh.
+    - Kaitan: abstraction (kontrak `stok_akhir`) + polymorphism (pemanggil
+      memanggil method yang sama, hasil berbeda per jenis) adalah mesin OCP.
+
+23. Jelaskan perbedaan antara Dependency Inversion Principle dan pola Dependency
+    Injection, lalu tunjukkan keduanya pada kode backend (composition root,
+    `Depends`, dan konstruktor service). Mengapa ini penting untuk pengujian?
+
+    Kunci & penjelasan:
+    - DIP adalah prinsip: modul tingkat tinggi (aturan bisnis/service) tidak
+      bergantung pada modul tingkat rendah (database/HTTP), keduanya bergantung
+      pada abstraksi. "Inversion" berarti arah ketergantungan dibalik: detail
+      yang menyesuaikan ke kontrak, bukan sebaliknya.
+    - Dependency Injection adalah teknik/cara untuk mewujudkannya: objek tidak
+      membuat sendiri ketergantungannya, melainkan menerimanya dari luar.
+      DIP tidak wajib DI, dan DI bisa dipakai tanpa DIP, tetapi keduanya
+      berpasangan.
+    - Contoh di backend:
+      * `container.py` merakit `RepositoriLaporanSupabase(supabase_admin)` ke
+        `DashboardService` — composition root.
+      * `MarketplaceComparisonService` menerima repository, `clock`, dan
+        `client_factory` lewat konstruktor; `AiReviewService` menerima
+        `ReviewCache` dan daftar `ReviewProvider`.
+      * `deps.py` menyediakan provider yang dipakai router lewat `Depends`,
+        sehingga tes dapat memakai `dependency_overrides`.
+    - Penting untuk pengujian: tes menyuntikkan repositori palsu, cache palsu,
+      jam palsu, atau adapter palsu — tanpa database dan tanpa jaringan.
+      Penggantian implementasi (mis. cache in-memory ke persistent) tidak
+      mengubah service.
+
+24. Perhatikan `app/services/payment_service.py` yang dipisah menjadi service,
+    repository, views, dan storage. Jelaskan bagaimana pemecahan ini memenuhi
+    Single Responsibility Principle, dan jelaskan hubungannya dengan
+    encapsulation serta cohesion/coupling.
+
+    Kunci & penjelasan:
+    - SRP: tiap modul punya satu alasan untuk berubah.
+      * service: aturan bisnis (urutan status, kepemilikan, keputusan admin);
+      * repository: akses tabel `payments`/`payment_proofs`/`orders` dan audit;
+      * views: bentuk respons dan pemetaan status (murni, tanpa DB);
+      * storage: bucket penyimpanan bukti.
+    - Encapsulation: rantai query PostgREST dikurung di repository; service
+      tidak melihat detail query, cukup memanggil method seperti
+      `current_pending_proof` atau `update_decision`.
+    - Cohesion tinggi: isi tiap modul saling berkaitan (satu tanggung jawab).
+      Coupling rendah: service bergantung pada method repository yang spesifik,
+      bukan pada skema tabel.
+    - Dampak: perubahan format respons tidak menyentuh aturan bisnis; perubahan
+      query tidak menyentuh service. Pengujian bisa memakai repository palsu
+      untuk menguji aturan bisnis.
+
+25. Dua implementasi kontrak `RepositoriTabel.ambil` pernah berperilaku
+    berbeda: satu melempar error, satu mengembalikan `None` untuk ID yang
+    tidak ada. Jelaskan mengapa ini pelanggaran Liskov Substitution Principle,
+    apa akibatnya bagi pemanggil, dan bagaimana perbaikannya (hubungkan juga
+    dengan abstraksi/postcondition dan kaitan LSP dengan OCP).
+
+    Kunci & penjelasan:
+    - LSP: objek subclass/implementasi harus bisa menggantikan induk/kontraknya
+      tanpa merusak program. Kontrak `ambil` menjanjikan postcondition "baris
+      tidak ada → `None`, jangan melempar".
+    - Pelanggaran: implementasi kategori melempar `APIError` (karena memakai
+      `.single()`) untuk kasus yang dijanjikan `None`. Pemanggil yang memegang
+      kontrak tidak bisa mengandalkan hasilnya; kode yang sama bisa sukses di
+      satu repository dan gagal di repository lain.
+    - Perbaikan: perilaku "tidak ditemukan" diputuskan di satu tempat —
+      `RepositoriSupabase.ambil` menangkap kode PostgREST `PGRST116` lalu
+      mengembalikan `None`. Subclass `RepositoriKategori` dan `RepositoriPromo`
+      mewarisi perilaku itu dan tidak perlu menimpanya.
+    - Abstraksi & postcondition: kontrak (ABC) menyatakan janji; setiap
+      implementasi wajib memenuhinya. Postcondition adalah bagian dari kontrak,
+      bukan detail implementasi.
+    - Kaitan dengan OCP: tanpa LSP, menambah implementasi baru (mis. ORM)
+      berarti setiap pemanggil harus diberi `if isinstance(...)`. Dengan LSP,
+      implementasi baru bisa langsung ditukar tanpa mengubah pemanggil —
+      itulah yang membuat OCP aman.
+
+
+RINGKASAN CEPAT KUNCI BAGIAN A
+------------------------------------------------------------------------------
+ 1. A    6. A    11. A    16. A
+ 2. A    7. A    12. A    17. A
+ 3. A    8. A    13. A    18. A
+ 4. A    9. A    14. A    19. A
+ 5. A   10. A    15. A    20. A

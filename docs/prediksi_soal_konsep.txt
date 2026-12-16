@@ -1,0 +1,408 @@
+PREDIKSI SOAL UJIAN — PEMAHAMAN KONSEP
+OOP, 4 PILAR OOP, SOLID, GENERICS, COLLECTION, EXCEPTION HANDLING
+==============================================================================
+Ujian terdiri dari 25 soal (20 pilihan ganda dan 5 esai singkat).
+Soal berfokus pada PEMAHAMAN KONSEP dan cara penerapannya, bukan menghafal
+nama file atau nama fungsi di kode.
+
+Bagian A — Pilihan Ganda (20 soal)
+Bagian B — Esai Singkat (5 soal)
+
+Setiap soal diikuti kunci jawaban dan penjelasannya.
+
+
+BAGIAN A — PILIHAN GANDA (20 SOAL)
+------------------------------------------------------------------------------
+
+1. Pilar OOP yang bertujuan menyembunyikan detail internal objek dan hanya
+   memperlihatkan interface yang aman disebut…
+   A. Encapsulation
+   B. Inheritance
+   C. Polymorphism
+   D. Abstraction
+
+   Kunci: A
+   Encapsulation = membungkus data dan perilaku dalam satu unit, lalu mengatur
+   aksesnya (private/property/method). Abstraction fokus pada menyembunyikan
+   *kompleksitas* lewat kontrak; keduanya berdekatan tetapi berbeda tekanan:
+   encapsulation soal "siapa boleh mengakses apa", abstraction soal "apa yang
+   perlu diketahui pemakai".
+
+
+2. Apa perbedaan utama antara Abstraction dan Encapsulation?
+   A. Abstraction menyembunyikan kompleksitas dengan menonjolkan kontrak;
+      Encapsulation melindungi state/data dari akses langsung
+   B. Keduanya identik
+   C. Abstraction hanya ada di Java, Encapsulation hanya di Python
+   D. Encapsulation hanya untuk method, Abstraction hanya untuk variabel
+
+   Kunci: A
+   Abstraksi menjawab "apa yang bisa dilakukan objek" (interface/ABC/protocol),
+   sedangkan enkapsulasi menjawab "bagaimana state dijaga agar tidak dirusak
+   dari luar" (private attribute, getter read-only, validasi di setter).
+
+
+3. Sebuah kelas anak mewarisi perilaku dan atribut dari kelas induk. Pilar OOP
+   apa yang dimaksud?
+   A. Inheritance
+   B. Encapsulation
+   C. Abstraction
+   D. Composition
+
+   Kunci: A
+   Inheritance memungkinkan reuse dan spesialisasi: induk mendefinisikan
+   perilaku umum, anak menambah atau menimpa perilaku tertentu. Keuntungannya
+   menghindari duplikasi; risikonya hierarki yang terlalu dalam dan kaku.
+
+
+4. Kemampuan satu nama method dipanggil pada objek berbeda dan masing-masing
+   berperilaku sesuai kelasnya disebut…
+   A. Polymorphism
+   B. Encapsulation
+   C. Coupling
+   D. Cohesion
+
+   Kunci: A
+   Polymorphism memungkinkan kode pemanggil cukup bergantung pada interface
+   (mis. method `hitung()`), lalu tiap subclass memberi implementasi sendiri.
+   Bentuk umumnya: method overriding dan interface/ABC.
+
+
+5. Manakah pernyataan yang BENAR tentang Inheritance vs Polymorphism?
+   A. Inheritance adalah hubungan "is-a" antar kelas; polymorphism adalah
+      perilaku yang bisa berbeda pada objek dari hierarki yang sama
+   B. Keduanya sama persis
+   C. Polymorphism tidak membutuhkan inheritance atau interface
+   D. Inheritance selalu membuat polymorphism mustahil
+
+   Kunci: A
+   Inheritance menyatakan struktur hierarki (Anak adalah Induk), sedangkan
+   polymorphism adalah efek saat method yang sama dipanggil melewati interface
+   bersama. Pernyataan C salah karena polymorphism tetap membutuhkan kontrak
+   bersama — bisa inheritance, bisa juga interface/protocol (duck typing).
+   Pernyataan D salah karena inheritance justru sering menjadi jalur menuju
+   polymorphism.
+
+
+6. Prinsip SOLID yang berbunyi "sebuah kelas sebaiknya hanya punya satu alasan
+   untuk berubah" adalah…
+   A. Single Responsibility Principle
+   B. Open/Closed Principle
+   C. Liskov Substitution Principle
+   D. Interface Segregation Principle
+
+   Kunci: A
+   SRP membatasi kelas agar memegang satu tanggung jawab. Gejalanya: kelas yang
+   mencampur aturan bisnis, akses database, format respons, dan penyimpanan
+   berkas — jika salah satu berubah, kelas ikut tersentuh dengan risiko
+   tinggi.
+
+
+7. Prinsip "entitas harus terbuka untuk ekstensi, tetapi tertutup untuk
+   modifikasi" adalah…
+   A. Open/Closed Principle
+   B. Single Responsibility Principle
+   C. Dependency Inversion Principle
+   D. Liskov Substitution Principle
+
+   Kunci: A
+   OCP berarti menambah perilaku baru dilakukan dengan menambah kode baru
+   (subclass, implementasi baru, entri registry), bukan mengubah kode lama yang
+   sudah teruji. Pola umum: polymorphism menggantikan rantai if/elif.
+
+
+8. Dua prinsip OOP yang sering dipakai bersamaan untuk menerapkan OCP adalah…
+   A. Abstraction dan Polymorphism
+   B. Encapsulation dan Coupling
+   C. Inheritance dan Coupling
+   D. Composition dan Coupling
+
+   Kunci: A
+   OCP biasanya dicapai dengan mendefinisikan kontrak abstrak (abstraction)
+   lalu memanggilnya lewat perilaku yang bisa beragam (polymorphism). Menambah
+   variasi = menambah implementasi baru pada kontrak yang sama.
+
+
+9. Prinsip yang menyatakan "objek dari subclass harus bisa menggantikan objek
+   induk tanpa merusak program" adalah…
+   A. Liskov Substitution Principle
+   B. Interface Segregation Principle
+   C. Open/Closed Principle
+   D. Single Responsibility Principle
+
+   Kunci: A
+   LSP menuntut kontrak yang sama: tipe kembali sama, arti parameter sama, tidak
+   tiba-tiba melempar error yang tidak dijanjikan, dan postcondition tetap
+   dipenuhi. Subclass yang melempar "not supported" untuk method yang
+   diwarisinya adalah pelanggaran LSP.
+
+
+10. Manakah contoh PELANGGARAN Liskov Substitution Principle?
+    A. Subclass yang melempar error "method tidak didukung" untuk method yang
+       diwarisinya, padahal induk menjanjikannya berfungsi
+    B. Subclass yang mengganti implementasi rumus dengan hasil yang tetap valid
+    C. Subclass yang memanggil `super().method()` lalu menambah perilaku
+    D. Implementasi lain dari interface yang dibuat dengan data uji berbeda
+
+    Kunci: A
+    Pelanggaran LSP adalah ketika pengganti tidak bisa dipakai sama seperti
+    induknya. B, C, dan D sah selama kontrak (tipe, arti, postcondition) yang
+    sama tetap dipenuhi.
+
+
+11. Prinsip "klien tidak boleh dipaksa bergantung pada method yang tidak
+    dipakainya" adalah…
+    A. Interface Segregation Principle
+    B. Single Responsibility Principle
+    C. Dependency Inversion Principle
+    D. Open/Closed Principle
+
+    Kunci: A
+    ISP menyarankan memecah interface gemuk menjadi kontrak kecil yang fokus.
+    Solusi praktisnya: beberapa ABC/protocol sempit, atau pewarisan dari
+    beberapa interface sesuai kebutuhan klien.
+
+
+12. Prinsip SOLID yang menekankan bahwa modul tingkat tinggi tidak boleh
+    bergantung pada modul tingkat rendah; keduanya harus bergantung pada
+    abstraksi, adalah…
+    A. Dependency Inversion Principle
+    B. Liskov Substitution Principle
+    C. Interface Segregation Principle
+    D. Single Responsibility Principle
+
+    Kunci: A
+    DIP: kebijakan (aturan bisnis) dan detail (database, HTTP, storage)
+    sama-sama bergantung pada kontrak abstrak. Penerapan khas: dependency
+    injection (constructor menerima interface), composition root, dan
+    `Depends`/provider yang bisa ditukar saat pengujian.
+
+
+13. Apa arti "Inversion" pada Dependency Inversion Principle?
+    A. Arah ketergantungan dibalik: tadinya modul tingkat tinggi bergantung pada
+       detail, sekarang keduanya bergantung pada abstraksi
+    B. Nilai dependency dibalik urutannya
+    C. Dependency harus selalu berupa nilai negatif
+    D. Modul rendah boleh mengimpor modul tinggi
+
+    Kunci: A
+    Tanpa DIP, aturan bisnis mengimpor langsung klien database. Dengan DIP,
+    aturan bisnis hanya tahu kontrak abstrak; implementasi (Supabase, fake,
+    in-memory) yang menyesuaikan diri ke kontrak itu. Perakitan dilakukan di
+    satu titik (composition root).
+
+
+14. Sebuah sistem membutuhkan respons seragam `{sukses, pesan, data}` untuk
+    banyak jenis data berbeda, tanpa menulis ulang kelas respons untuk tiap
+    tipe. Konsep yang paling tepat adalah…
+    A. Generic
+    B. Inheritance
+    C. Decorator
+    D. Iterator
+
+    Kunci: A
+    Generic memparameterisasi tipe: satu kelas envelope menerima tipe payload
+    `T`. Manfaatnya: kode tidak duplikat, tipe payload tetap terkendali oleh
+    type checker, dan autocomplete IDE ikut benar. Inheritance bisa, tetapi
+    tidak memungkinkan satu definisi untuk semua tipe payload.
+
+
+15. Pada generic `Kontrak<T>`, tipe `T` hanya dipakai sebagai parameter method
+    (input), tidak pernah sebagai tipe kembalian. Variance yang tepat adalah…
+    A. Contravariant
+    B. Covariant
+    C. Invariant
+    D. Tidak ada aturan variance
+
+    Kunci: A
+    Aturan variance: tipe yang hanya muncul di posisi output/return boleh
+    covariant; tipe yang hanya muncul di posisi input boleh contravariant;
+    tipe yang muncul di keduanya harus invariant. Kesalahan klasik: menandai
+    tipe input sebagai covariant membuat type checker mengizinkan substitusi
+    yang tidak aman.
+
+
+16. Perbedaan utama `list` dan `tuple` di Python adalah…
+    A. `list` mutable (bisa ditambah/diubah), `tuple` immutable (tidak bisa
+       diubah setelah dibuat)
+    B. `tuple` lebih lambat dari `list`
+    C. `list` hanya bisa berisi angka
+    D. `tuple` tidak bisa diiterasi
+
+    Kunci: A
+    Karena immutable, tuple cocok untuk konstanta, kunci dictionary, atau
+    koleksi di dataclass frozen. list cocok untuk data yang tumbuh/berubah
+    (riwayat, daftar item). Keduanya bisa diindeks dan diiterasi dengan urutan
+    tetap.
+
+
+17. Struktur data untuk antrean jendela geser (data tertua dibuang dari depan,
+    data baru masuk di belakang) yang efisien di kedua ujung adalah…
+    A. deque
+    B. list
+    C. set
+    D. tuple
+
+    Kunci: A
+    deque (double-ended queue) mendukung append/popleft di O(1). Memakai list
+    untuk membuang dari depan (pop(0)) berbiaya O(n) karena semua elemen
+    bergeser. Ini yang dipakai untuk rate limiter berbasis sliding window.
+
+
+18. Mengapa `OrderedDict` cocok untuk implementasi cache LRU?
+    A. Karena menjaga urutan masuk, sehingga item tertua bisa dikeluarkan
+       dengan `popitem(last=False)`
+    B. Karena otomatis menghapus item setelah 1 menit
+    C. Karena menyimpan data di disk
+    D. Karena tidak bisa diubah
+
+    Kunci: A
+    LRU (Least Recently Used) butuh tahu urutan pemakaian; OrderedDict menjaga
+    urutan dan menyediakan operasi mengeluarkan elemen terlama. TTL sendiri
+    tidak diberikan OrderedDict — harus ditambahkan manual dengan clock.
+    (Di Python 3.7+ dict biasa juga menjaga urutan, tetapi OrderedDict
+    memberi operasi eksplisit seperti popitem(last=False).)
+
+
+19. Pernyataan mana yang paling tepat tentang `except Exception`?
+    A. Terlalu luas: bisa menelan bug pemrograman (mis. AttributeError) dan
+       menyamarkannya sebagai kesalahan biasa, sehingga kegagalan server tidak
+       terlihat
+    B. Selalu lebih baik daripada menangkap tipe spesifik
+    C. Tidak bisa digunakan di Python
+    D. Hanya menangkap KeyboardInterrupt
+
+    Kunci: A
+    Praktik baik: tangkap tipe spesifik yang memang diharapkan (validasi,
+    jaringan, klien eksternal). `Exception` terlalu umum dan menyembunyikan
+    bug. `BaseException` (yang mencakup KeyboardInterrupt/SystemExit) bahkan
+    tidak boleh ditangkap sembarangan.
+
+
+20. Perbedaan `raise Bar from foo` dan `raise Bar from None` adalah…
+    A. `from foo` mempertahankan exception asal sebagai cause untuk debugging;
+       `from None` menyembunyikan konteks asal dari traceback
+    B. Keduanya identik
+    C. `from None` membuat program berhenti tanpa pesan
+    D. `from foo` mengubah status HTTP menjadi 500
+
+    Kunci: A
+    Exception chaining: `raise X from Y` mengisi `__cause__` sehingga rantai
+    error terlihat saat debugging. `from None` menekan `__context__`, dipakai
+    saat error sudah diterjemahkan dan konteks internal tidak perlu dilihat
+    pengguna. Keduanya eksplisit, lebih baik daripada penyebaran `__context__`
+    yang membingungkan.
+
+
+BAGIAN B — ESAI SINGKAT (5 SOAL)
+------------------------------------------------------------------------------
+
+21. Jelaskan 4 pilar OOP beserta contoh penerapannya pada sistem perpustakaan
+    online (tanpa menyebut nama file).
+
+    Kunci & penjelasan:
+    - Encapsulation: state dilindungi dan hanya diubah lewat method.
+      Contoh: kelas stok menyimpan jumlah stok sebagai atribut private dan
+      menyediakan method `tambah`/`kurangi` yang memvalidasi agar stok tidak
+      diubah langsung dari luar; properti read-only untuk nama tabel service.
+    - Abstraction: kontrak yang menyembunyikan detail. Contoh: interface
+      `RepositoriPesanan` yang menjanjikan `ambil(kode)` tanpa pemakai tahu
+      datanya dari database apa; ABC untuk aturan pergerakan stok.
+    - Inheritance: berbagi perilaku. Contoh: kelas `PergerakanBerjumlah`
+      menangani perhitungan stok masuk/keluar, sedangkan `Restok`, `Retur`,
+      `Penjualan` hanya menentukan arahnya; kelas dasar adapter marketplace.
+    - Polymorphism: satu antarmuka, banyak perilaku. Contoh: semua jenis
+      aturan pergerakan stok punya method `stok_akhir` dengan rumus berbeda;
+      semua adapter marketplace punya `fetch` yang berperilaku sesuai situsnya.
+    Poin tambahan: composition ("has-a") sering lebih fleksibel daripada
+    inheritance ("is-a"), mis. service memegang objek repositori daripada
+    mewarisi kelas Supabase.
+
+22. Jelaskan prinsip SOLID secara konseptual dan satu contoh solusi desain
+    untuk tiap prinsip.
+
+    Kunci & penjelasan:
+    - SRP: satu kelas satu tanggung jawab. Kelas pembayaran hanya memegang
+      aturan bisnis; akses tabel, format respons, dan penyimpanan berkas jadi
+      kelas sendiri.
+    - OCP: tertutup untuk modifikasi, terbuka untuk ekstensi. Gunakan kontrak
+      abstrak + polymorphism + registry; menambah jenis/diskon baru = menambah
+      implementasi baru, bukan memperbesar if/elif.
+    - LSP: subclass dapat menggantikan induk. Kontrak harus sama (input, return,
+      error, postcondition). Hindari subclass yang melempar "not supported"
+      untuk method yang diwarisi.
+    - ISP: pecah interface gemuk. Klien cukup bergantung pada kontrak yang
+      method-nya benar-benar dipakai; boleh beberapa kontrak kecil terpisah.
+    - DIP: tingkat tinggi bergantung pada abstraksi. Service menerima interface
+      lewat constructor (dependency injection); perakitan objek konkret hanya
+      di satu titik; provider dapat ditukar saat tes.
+    Kaitan dengan OOP: abstraction + polymorphism mendukung OCP dan LSP;
+    encapsulation mendukung SRP (menyembunyikan detail internal).
+
+23. Apa itu generics? Kapan sebaiknya dipakai, kapan tidak?
+
+    Kunci & penjelasan:
+    Generics = memparameterisasi tipe pada kelas/fungsi sehingga satu
+    definisi bekerja untuk banyak tipe sambil tetap terkontrol. Dipakai
+    ketika: pola/struktur sama tetapi tipe datanya berbeda (envelope respons,
+    pagination, repository kontrak CRUD), perlu type safety dan autocomplete,
+    atau menghindari duplikasi kode. Tidak perlu/reduktan ketika: tipe data
+    memang selalu satu atau sangat spesifik, atau logika antar tipe berbeda
+    sehingga tidak ada bagian yang benar-benar sama.
+    Konsep pengaman: parameter tipe dibatasi dengan bound/constraint agar
+    hanya menerima tipe yang punya operasi yang dibutuhkan. Pilihan variance
+    (covariant untuk output, contravariant untuk input, invariant bila
+    keduanya) menjaga keamanan substitusi tipe.
+
+24. Jelaskan perbedaan collection Python (list, tuple, dict, set, deque,
+    OrderedDict) dan kapan masing-masing dipakai.
+
+    Kunci & penjelasan:
+    - list: terurut, mutable, boleh duplikat, indeks O(1). Dipakai untuk
+      riwayat pesan, daftar item pesanan, kandidat hasil pencarian.
+    - tuple: terurut, immutable, hashable bila isinya hashable. Dipakai untuk
+      konstanta (daftar pilihan), pasangan nilai, elemen dataclass frozen.
+    - dict: pasangan kunci-nilai dengan lookup O(1). Dipakai untuk katalog
+      (jenis → aturan), pemetaan id → data, cache sederhana.
+    - set: kumpulan unik tanpa urutan, keanggotaan O(1). Dipakai untuk daftar
+      peran yang valid, status terminal, pengecekan duplikat; frozenset bila
+      harus immutable.
+    - deque: antrean dua ujung, append/popleft O(1). Dipakai untuk sliding
+      window rate limiter, antrean task.
+    - OrderedDict: dict yang menekankan urutan masuk, punya operasi seperti
+      popitem(last=False). Dipakai untuk cache LRU (kombinasikan dengan TTL
+      manual).
+    Prinsip: pilih berdasarkan operasi dominan (indeks, lookup, urutan,
+    keunikan, ujung antrean) dan apakah data perlu diubah atau tidak.
+
+25. Jelaskan konsep exception handling yang baik: kapan menangkap error,
+    bagaimana merancang hierarki error, dan mengapa tipe error harus spesifik.
+
+    Kunci & penjelasan:
+    - Tipe spesifik: tangkap hanya error yang memang diharapkan (validasi
+      input, jaringan, klien eksternal). Jangan pakai `except Exception` atau
+      `except` kosong karena bug pemrograman tersamarkan dan kegagalan server
+      tidak terlihat.
+    - Hierarki domain: buat kelas error dasar (mis. `ServiceError` dengan
+      status code) lalu turunkan error spesifik (validasi → 400, tidak
+      ditemukan → 404, konflik → 409). Dengan begitu lapisan API bisa
+      memetakan error domain ke status HTTP di satu tempat, dan error dari
+      ruang lingkup berbeda tidak saling tertangkap.
+    - Exception chaining: ubah error rendah menjadi error domain dengan
+      `raise DomainError(...) from exc` agar cause tetap terlacak; pakai
+      `from None` saat konteks internal sengaja disembunyikan.
+    - Validasi bisnis: error juga cara aman menolak operasi (transisi status
+      ilegal, nilai dari klien yang tidak sah). Gagal cepat dan jelas lebih
+      baik daripada fallback diam-diam yang merusak data.
+    - Resource: pastikan penanganan error tidak meninggalkan state setengah
+      jadi (kompensasi/rollback), dan jangan menelan error di layer bawah
+      tanpa meneruskannya.
+
+
+RINGKASAN CEPAT KUNCI BAGIAN A
+------------------------------------------------------------------------------
+ 1. A    6. A    11. A    16. A
+ 2. A    7. A    12. A    17. A
+ 3. A    8. A    13. A    18. A
+ 4. A    9. A    14. A    19. A
+ 5. A   10. A    15. A    20. A
